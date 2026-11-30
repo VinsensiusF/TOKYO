@@ -24,7 +24,7 @@ TOKYO is a personal assistant that lives on **your own computer**, not in someon
 |---|---|
 | 🪪 **Name** | **T**he **O**ne **K**eeping **Y**ou **O**rganized |
 | 🚄 **Named after** | Tokyo's trains: punctual, precise, and you never have to think about how they work |
-| 🗣️ **Speaks** | 🇮🇩 Bahasa Indonesia · 🇬🇧 English · 🇪🇸 Español, and switches the moment you do |
+| 🗣️ **Speaks** | 🇬🇧 English · 🇮🇩 Bahasa Indonesia · 🇪🇸 Español: pick one from the menu in the top-right corner (`/language` on Telegram) |
 | 📱 **Where to find it** | Telegram (text or voice notes) and a web app |
 | 🧠 **Knows** | Your Google Calendar, your Gmail inbox, today's weather, and the web |
 | 😎 **Personality** | Casual, tactical, to the point: a friend who happens to have your timetable memorized |
@@ -100,7 +100,7 @@ miércoles 21/10:
    Source: the website TOKYO just read
 ```
 
-Speak in Indonesian, English or Spanish, and TOKYO **answers in the same language, out loud**, on Telegram or in your browser.
+Pick English, Indonesian or Spanish, and TOKYO **answers in that language, out loud**, on Telegram or in your browser. It understands all three, so your mum can ask in Indonesian while the page is in English.
 
 ---
 
@@ -114,7 +114,7 @@ A few principles shaped every decision in TOKYO, including the ones that made it
 | 🎯 **Accuracy over eloquence** | When an answer must be exact, like class times and rooms, code reads it straight from your calendar. The AI only writes what can afford to sound human. |
 | 🤝 **Honest about its limits** | If the calendar is unreachable or a search finds nothing, TOKYO says so instead of guessing. Web answers name their source. |
 | 🛡️ **Least privilege** | Email is read-only. The calendar is only written to when you ask, and edits or deletes wait for your ✅. Only people you approve can see your schedule; email and calendar changes are locked to you by password and chat ID. |
-| 🗣️ **Your language, not its own** | It follows the language you speak, from one sentence to the next. |
+| 🗣️ **Your language, not its own** | The whole app (buttons, menus and answers) switches to the language you pick, and everyone picks their own. |
 | 🏠 **Yours to own** | Open models, free services, no subscription. It runs on hardware you control, and you can switch it off or remove it completely at any time. |
 
 ---
@@ -149,7 +149,7 @@ Open `.env` and set at least:
 WEB_PASSWORD=choose-a-strong-password   # you: everything
 FAMILY_PASSWORD=another-password        # family: your schedule only (optional)
 OWNER_NAME=Alex                         # how TOKYO names you to family
-DEFAULT_LANG=en                         # id | en | es
+DEFAULT_LANG=en                         # en | id | es: starting language; switch it in the app
 ```
 
 ### Step 2 — Create your own Google key (one time, ~10 min)
@@ -195,6 +195,7 @@ Open **[http://localhost:8501](http://localhost:8501)**, enter your `WEB_PASSWOR
 - *"What should I wear today?"*
 - *"Move Friday's meeting to 15:00"* or *"delete tomorrow's gym"*: TOKYO shows exactly what will change and waits for your ✅ (owner only; subscribed calendars like a campus timetable are read-only)
 - 🎙️ Press the mic and ask anything in Indonesian, English or Spanish
+- 🌐 Switch the language from the menu in the top-right corner
 
 The first answer takes about a minute while the model loads into memory. After that it's much faster.
 
@@ -241,7 +242,7 @@ flowchart LR
     U -->|text / voice note| T[Telegram bot]
     W --> A[TOKYO core]
     T --> A
-    A -->|voice in| STT[Whisper<br/>hears + detects language]
+    A -->|voice in| STT[Whisper<br/>hears all 3 languages]
     A --> R{Router}
     R -->|email| G[Gmail<br/>read-only]
     R -->|search| S[Web search<br/>+ page reader]
@@ -405,7 +406,7 @@ Already built in: nothing visible without a password; wrong-password limits per 
 ```
 tokyo-assistant/
 ├── main.py                 # Web app (Streamlit): chat, mic, weather, agenda, map
-├── bot.py                  # Telegram bot: text, voice, family approval, /family, /activity
+├── bot.py                  # Telegram bot: text, voice, family approval, /family, /activity, /language
 ├── google_login.py         # One-time Google login (runs inside Docker)
 ├── config.py               # All settings, read from .env
 ├── core/
@@ -418,7 +419,8 @@ tokyo-assistant/
 │   ├── context.py          # System prompt with live calendar + weather (5-min cache)
 │   ├── dates.py            # "besok", "viernes", "this week" → actual dates
 │   ├── intents.py          # Email / search / calendar-change keyword detection
-│   ├── lang.py             # Language detection + voice per language
+│   ├── lang.py             # Language names + voice per language
+│   ├── i18n.py             # Every button and message in English / Indonesian / Spanish
 │   └── voice.py            # Whisper (ears) + Piper (mouth) + OGG conversion
 ├── services/
 │   ├── calendar_svc.py     # Google login, all calendars, add/edit/delete events, formatting
@@ -460,7 +462,7 @@ tokyo-assistant/
 |---|---|---|
 | `LLM_MODEL` | `qwen2.5:3b` | AI model; `qwen2.5:7b` is smarter but needs 16 GB |
 | `WHISPER_MODEL` | `small` | `base` = faster; `medium` = better with accents, ~1.5 GB |
-| `DEFAULT_LANG` | `id` | Language until TOKYO hears you (`id`, `en`, `es`) |
+| `DEFAULT_LANG` | `en` | Starting language (`en`, `id`, `es`); everyone can switch it in the app |
 | `TELEGRAM_TOKEN` | — | From @BotFather |
 | `OWNER_NAME` | `the owner` | How TOKYO names you to family |
 | `ALLOWED_CHAT_IDS` | — | Comma-separated **owner** chat IDs; owners approve family with a button |

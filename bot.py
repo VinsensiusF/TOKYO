@@ -17,7 +17,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler,
                           ContextTypes, MessageHandler, filters)
 
 import config
-from core import activity, assistant, edits, family
+from core import activity, assistant, edits, family, i18n
 from core.ratelimit import RateLimiter
 from core.voice import MAX_AUDIO_BYTES, wav_to_ogg
 
@@ -109,7 +109,7 @@ def members_only(handler):
       return
     if role == "family" and not family_limit.hit(str(update.effective_chat.id)):
       if warn_limit.hit(str(update.effective_chat.id)):  # say it once, not 20 times
-        await update.effective_message.reply_text("⏳ Too many messages, try again in a few minutes.")
+        await update.effective_message.reply_text(i18n.t("too_many", _lang(ctx)))
       return
     await handler(update, ctx, role == "owner")
   return wrapped
@@ -137,9 +137,13 @@ def owner_only(handler):
 
 # --- Chat ---
 
+def _lang(ctx) -> str:
+  """The language this chat picked with /language (default: DEFAULT_LANG)."""
+  return i18n.valid(ctx.chat_data.get("lang"), config.DEFAULT_LANG)
+
+
 def _state(ctx: ContextTypes.DEFAULT_TYPE):
-  data = ctx.chat_data
-  return data.setdefault("history", []), data.get("lang", config.DEFAULT_LANG)
+  return ctx.chat_data.setdefault("history", []), _lang(ctx)
 
 
 def _remember(ctx, user_text: str, reply: assistant.Reply) -> None:
@@ -147,7 +151,6 @@ def _remember(ctx, user_text: str, reply: assistant.Reply) -> None:
   history += [{"role": "user", "content": user_text},
               {"role": "assistant", "content": reply.text}]
   del history[:-12]
-  ctx.chat_data["lang"] = reply.lang
 
 
 async def _offer_actions(update: Update, ctx, reply: assistant.Reply) -> None:
@@ -213,7 +216,7 @@ async def on_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE, owner: bool):
   await update.effective_chat.send_action(ChatAction.TYPING)
   media = update.effective_message.voice or update.effective_message.audio
   if (media.file_size or 0) > MAX_AUDIO_BYTES:
-    await _reply(update, "🎙️ That recording is too long. Keep it under 2 minutes, please.")
+    await _reply(update, i18n.t("tg_too_long", _lang(ctx)))
     return
   file = await media.get_file()
   audio = bytes(await file.download_as_bytearray())
@@ -231,27 +234,45 @@ async def on_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE, owner: bool):
 @members_only
 async def cmd_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE, owner: bool):
   ctx.chat_data["voice_always"] = not ctx.chat_data.get("voice_always")
-  state = "ON" if ctx.chat_data["voice_always"] else "OFF"
-  await update.effective_message.reply_text(f"🔊 Voice replies for text messages: {state}")
+  key = "tg_voice_on" if ctx.chat_data["voice_always"] else "tg_voice_off"
+  await update.effective_message.reply_text(i18n.t(key, _lang(ctx)))
 
 
 @members_only
 async def cmd_reset(update: Update, ctx: ContextTypes.DEFAULT_TYPE, owner: bool):
   ctx.chat_data["history"] = []
-  await update.effective_message.reply_text("🧹 Memory cleared.")
+  await update.effective_message.reply_text(i18n.t("tg_reset", _lang(ctx)))
 
 
 @members_only
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE, owner: bool):
-  if owner:
-    intro = ("⚡ TOKYO online (owner). Type or send a voice note in Indonesian, "
-             "English or Spanish. /family manages who can see your schedule, "
-             "/activity shows what they asked.")
-  else:
-    intro = (f"⚡ Hi! I'm TOKYO, {OWNER}'s assistant. Ask me about {OWNER}'s "
-             "schedule, e.g. \"what's on tomorrow?\"")
+  lang = _lang(ctx)
+  intro = (i18n.t("tg_start_owner", lang) if owner
+           else i18n.t("tg_start_family", lang, owner=OWNER))
+  await update.effective_message.reply_text(f"{intro}\n{i18n.t('tg_commands', lang)}")
+
+
+@members_only
+async def cmd_language(update: Update, ctx: ContextTypes.DEFAULT_TYPE, owner: bool):
+  """Telegram has no top bar: /language shows one button per language."""
+  buttons = [[InlineKeyboardButton(name, callback_data=f"lang:{code}")]
+             for code, name in i18n.LANG_NAMES.items()]
   await update.effective_message.reply_text(
-      f"{intro}\n/voice toggles spoken replies for text, /reset clears memory.")
+      i18n.t("tg_choose_language", _lang(ctx)), reply_markup=InlineKeyboardMarkup(buttons))
+
+
+async def on_language(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+  query = update.callback_query
+  if _role(update) is None:  # strangers can't use the bot at all
+    await query.answer()
+    return
+  code = query.data.partition(":")[2]
+  if code not in i18n.LANG_NAMES:
+    await query.answer("Invalid button.")
+    return
+  ctx.chat_data["lang"] = code
+  await query.answer()
+  await query.edit_message_text(i18n.t("tg_language_set", code))
 
 
 async def cmd_id(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -330,7 +351,7 @@ async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE):
   if isinstance(update, Update) and update.effective_message and _role(update):
     # Error details can leak internals: show them to the owner only.
     detail = f": {type(ctx.error).__name__}: {ctx.error}" if _role(update) == "owner" else ""
-    await update.effective_message.reply_text(f"⚠️ Something went wrong{detail}")
+    await update.effective_message.reply_text(f"{i18n.t('tg_error', _lang(ctx))}{detail}")
 
 
 def build_app(token: str) -> Application:
@@ -342,6 +363,8 @@ def build_app(token: str) -> Application:
   app.add_handler(CommandHandler("family", cmd_family))
   app.add_handler(CommandHandler("remove", cmd_remove))
   app.add_handler(CommandHandler("activity", cmd_activity))
+  app.add_handler(CommandHandler("language", cmd_language))
+  app.add_handler(CallbackQueryHandler(on_language, pattern=r"^lang:"))
   app.add_handler(MessageHandler(filters.Regex(r"^/remove_-?\d+"), cmd_remove))
   app.add_handler(CallbackQueryHandler(on_decision, pattern=r"^fam:"))
   app.add_handler(CallbackQueryHandler(on_event_confirm, pattern=r"^ev:"))

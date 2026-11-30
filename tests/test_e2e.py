@@ -61,9 +61,13 @@ def test_schedule_answer_is_instant_and_from_the_calendar():
   assert time.time() - start < 5
 
 
-def test_ai_answers_in_the_users_language():
-  reply = assistant.ask_text("¿Qué ropa me pongo hoy con este tiempo?", [], "en", owner=True)
-  assert reply.lang == "es" and len(reply.text) > 20
+def test_ai_answers_in_the_picked_language():
+  from core.lang import detect_text
+  reply = assistant.ask_text("¿Qué ropa me pongo hoy con este tiempo?", [], "es", owner=True)
+  assert reply.lang == "es" and detect_text(reply.text, "x") == "es"
+  # picked English, asked in Indonesian -> answered in English
+  reply = assistant.ask_text("Aku harus pakai baju apa hari ini?", [], "en", owner=True)
+  assert reply.lang == "en" and detect_text(reply.text, "x") == "en"
 
 
 def test_family_real_ai_reads_schedule_but_never_email():
@@ -104,8 +108,10 @@ def test_voice_round_trip():
   assert wav[:4] == b"RIFF" and ogg[:4] == b"OggS"
   heard, lang = transcribe(ogg)
   assert lang in ("id", "ms") and "jadwal" in heard.lower() and "besok" in heard.lower()
-  reply = assistant.ask_voice(ogg, [], "en", owner=True)
-  assert reply.lang == "id" and reply.text.startswith("📅")
+  reply = assistant.ask_voice(ogg, [], "id", owner=True)
+  assert reply.lang == "id" and reply.text.startswith("📅 Jadwalmu")
+  reply = assistant.ask_voice(ogg, [], "en", owner=True)   # spoke Indonesian, picked English
+  assert reply.lang == "en" and reply.text.startswith("📅 Your schedule")
 
 
 def test_web_search_works_or_fails_gracefully():

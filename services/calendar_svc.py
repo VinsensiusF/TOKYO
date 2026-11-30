@@ -214,10 +214,14 @@ def format_agenda(events: list[dict] | None, days: list[dt.date], lang: str,
   return "\n".join(lines)
 
 
-def get_deadlines_list(events: list[dict]) -> str:
-  """Markdown for the web sidebar."""
+def get_deadlines_list(events: list[dict], lang: str = "en") -> str:
+  """Markdown for the web sidebar, day names in the chosen language."""
+  from core.i18n import t
   if not events:
-    return "Tidak ada agenda mendatang."
-  return "\n".join(
-      f"- **{e['summary']}**  \n  🕒 {e['start'].strftime('%a %d %b' if e['all_day'] else '%a %d %b, %H:%M')}"
-      for e in events[:6])
+    return t("no_upcoming", lang)
+  days = DAY_NAMES.get(lang, DAY_NAMES["en"])
+
+  def when(e):
+    day = f"{days[e['start'].weekday()][:3]} {e['start']:%d/%m}"
+    return day if e["all_day"] else f"{day}, {e['start']:%H:%M}"
+  return "\n".join(f"- **{e['summary']}**  \n  🕒 {when(e)}" for e in events[:6])

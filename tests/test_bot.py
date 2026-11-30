@@ -254,3 +254,30 @@ def test_real_bot_app_builds_with_all_handlers():
   assert {"start", "voice", "reset", "id", "family", "remove", "activity"} <= commands
   patterns = [h.pattern.pattern for h in handlers if hasattr(h, "pattern") and h.pattern]
   assert "^fam:" in patterns and "^ev:" in patterns
+
+
+# --- language --------------------------------------------------------------------
+
+def test_language_command_switches_answers_and_messages(tg):
+  chat, ctx, calls, run = tg
+  seen = []
+  bot.assistant.ask_text = lambda text, history, lang, owner: seen.append(lang) or assistant.Reply("ok", lang)
+  run(bot.on_text(chat.update(OWNER_ID, "hi"), ctx))
+  run(bot.cmd_language(chat.update(OWNER_ID, "/language"), ctx))
+  assert chat.out[-1][2] is not None   # three buttons
+  upd, q = chat.press(OWNER_ID, "lang:es")
+  run(bot.on_language(upd, ctx))
+  assert "español" in q.edit_message_text.await_args.args[0]
+  run(bot.on_text(chat.update(OWNER_ID, "what's on tomorrow?"), ctx))
+  run(bot.cmd_reset(chat.update(OWNER_ID, "/reset"), ctx))
+  assert seen == ["en", "es"] and chat.to(OWNER_ID)[-1] == "🧹 Memoria borrada."
+
+
+def test_strangers_cannot_set_a_language_and_bad_codes_are_refused(tg):
+  chat, ctx, calls, run = tg
+  upd, q = chat.press(STRANGER_ID, "lang:id")
+  run(bot.on_language(upd, ctx))
+  assert "lang" not in ctx.chat_data
+  upd, q = chat.press(OWNER_ID, "lang:fr")
+  run(bot.on_language(upd, ctx))
+  q.answer.assert_awaited_with("Invalid button.") and "lang" not in ctx.chat_data

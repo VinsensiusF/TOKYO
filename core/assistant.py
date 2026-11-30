@@ -11,7 +11,7 @@ from core.brain import TokyoBrain
 from core.dates import days_asked, is_schedule_question
 from core.intents import (is_email_question, strip_intent, wants_calendar_change,
                           wants_search)
-from core.lang import detect_text, normalize
+from core.i18n import valid
 from core.voice import speak_wav, transcribe
 from services.calendar_svc import add_deadline, format_agenda
 from services.gmail_svc import format_emails, get_recent_emails
@@ -181,21 +181,22 @@ def _answer(text: str, history: list, lang: str, owner: bool, actions: list) -> 
   return _llm(text, history, lang, owner, actions=actions)
 
 
-def ask_text(text: str, history: list, last_lang: str, owner: bool = False) -> Reply:
+def ask_text(text: str, history: list, lang: str, owner: bool = False) -> Reply:
+  """`lang` = the language the user picked: TOKYO answers in it, whatever
+  language the message is written in (all three are understood)."""
   text = text.strip()[:MAX_INPUT]
-  lang = detect_text(text, last_lang)
+  lang = valid(lang, config.DEFAULT_LANG)
   actions: list = []
   answer = _answer(text, history, lang, owner, actions)
   return Reply(answer, lang, blocked=_locked(text, owner), actions=actions)
 
 
-def ask_voice(audio: bytes, history: list, last_lang: str, owner: bool = False) -> Reply:
-  heard, whisper_lang = transcribe(audio)
+def ask_voice(audio: bytes, history: list, lang: str, owner: bool = False) -> Reply:
+  lang = valid(lang, config.DEFAULT_LANG)
+  heard, _spoken = transcribe(audio)  # Whisper still hears any of the languages
   heard = heard[:MAX_INPUT]
   if not heard:
-    return Reply(NOT_HEARD.get(last_lang, NOT_HEARD["en"]), last_lang, "")
-  # Whisper hears the accent, so trust it first; fall back to text detection.
-  lang = normalize(whisper_lang, detect_text(heard, last_lang))
+    return Reply(NOT_HEARD[lang], lang, "")
   actions: list = []
   answer = _answer(heard, history, lang, owner, actions)
   return Reply(answer, lang, heard, _locked(heard, owner), actions)

@@ -9,7 +9,7 @@ OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 LLM_MODEL = os.getenv("LLM_MODEL", "qwen2.5:3b")
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "small")  # tiny|base|small
 VOICES_DIR = os.getenv("VOICES_DIR", "voices")
-DEFAULT_LANG = os.getenv("DEFAULT_LANG", "id")
+DEFAULT_LANG = os.getenv("DEFAULT_LANG", "en")
 if DEFAULT_LANG not in ("id", "en", "es"):  # a typo here must not crash replies
   DEFAULT_LANG = "en"
 TZ = os.getenv("TZ_NAME", "Europe/Madrid")
