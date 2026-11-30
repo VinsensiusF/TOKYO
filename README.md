@@ -203,7 +203,7 @@ The first answer takes about a minute while the model loads into memory. After t
 2. Run `docker compose up -d bot`
 3. Send `/id` to your new bot. It replies with your **chat ID**.
 4. Put that number in `.env` as `ALLOWED_CHAT_IDS=...`, then run `docker compose up -d bot` again. Your chat is now the **owner**.
-5. **Family:** when someone else messages the bot, you get a message with **✅ Approve / ❌ Deny**. Until you approve, they see nothing. `/family` lists who has access and lets you remove them.
+5. **Family:** when someone else messages the bot, you get a message with **✅ Approve / ❌ Deny**. Until you approve, they see nothing. `/family` lists who has access and lets you remove them; `/activity` shows what they asked.
 
 Now send it a voice note. 🎧
 
@@ -371,6 +371,7 @@ Schedules, email and weather stay just as accurate, because code handles them. O
 Family can ask about the owner's schedule (and the weather), but only once let in:
 
 - **Telegram:** a stranger's first message sends the owner an **Approve / Deny** button; nothing is answered before that. Group chats are ignored. `/family` lists and removes people.
+- **Activity log:** every family question (and whether it was blocked), access request, approval and web login is recorded. Read it with `/activity` on Telegram or in the owner's web sidebar. Family are told their questions are visible to the owner.
 - **Web:** nobody gets in without a password. `FAMILY_PASSWORD` = schedule only; `WEB_PASSWORD` = owner.
 
 Reading email and adding or changing events only works for the owner. This is enforced in code before the AI sees the message, and family chats have no calendar-writing tool at all.
@@ -401,13 +402,14 @@ For several people with their own calendars, each person runs their own copy (se
 ```
 tokyo-assistant/
 ├── main.py                 # Web app (Streamlit): chat, mic, weather, agenda, map
-├── bot.py                  # Telegram bot: text, voice, family approval, /family
+├── bot.py                  # Telegram bot: text, voice, family approval, /family, /activity
 ├── google_login.py         # One-time Google login (runs inside Docker)
 ├── config.py               # All settings, read from .env
 ├── core/
 │   ├── assistant.py        # Shared core: routing, tools, replies, family/owner lock
 │   ├── auth.py             # Web passwords (owner / family) + wrong-try lockout
 │   ├── family.py           # Telegram family list (approved / pending / denied)
+│   ├── activity.py         # Family activity log (/activity, owner sidebar)
 │   ├── brain.py            # Ollama client, tool loop, search-query rewriter
 │   ├── context.py          # System prompt with live calendar + weather (5-min cache)
 │   ├── dates.py            # "besok", "viernes", "this week" → actual dates
@@ -421,7 +423,7 @@ tokyo-assistant/
 │   ├── weather_svc.py      # Open-Meteo forecast
 │   └── map_svc.py          # OpenStreetMap map for the web sidebar
 ├── scripts/download_voices.sh
-├── secrets/                # YOUR token.json, credentials.json, family.json (never committed)
+├── secrets/                # YOUR token.json, credentials.json, family.json, activity.jsonl (never committed)
 ├── Dockerfile
 ├── docker-compose.yml      # ollama, web, bot, caddy (caddy only with --profile prod)
 ├── Caddyfile
@@ -461,6 +463,7 @@ tokyo-assistant/
 | `WEB_PASSWORD` | — | Owner password for the web app (**required**) |
 | `FAMILY_PASSWORD` | — | Web password for family: schedule only. Empty = no family web access |
 | `FAMILY_FILE` | `family.json` | Approved Telegram family (in `secrets/` under Docker, never committed) |
+| `ACTIVITY_FILE` | `activity.jsonl` | Family activity log, newest 500–1000 entries (in `secrets/` under Docker, never committed) |
 | `OLLAMA_URL` | `http://localhost:11434` | Overridden to `http://ollama:11434` in Docker |
 | `TZ_NAME` | `Europe/Madrid` | Timezone for dates and schedules |
 

@@ -68,6 +68,7 @@ class Reply:
   text: str
   lang: str
   heard: str | None = None  # transcript, for voice input
+  blocked: bool = False     # family asked for email or a calendar change
 
 
 def _llm(text: str, history: list, lang: str, owner: bool,
@@ -89,11 +90,15 @@ def _search(text: str, history: list) -> tuple[str, str]:
   return query, results
 
 
+def _locked(text: str, owner: bool) -> bool:
+  return not owner and (is_email_question(text) or wants_calendar_change(text))
+
+
 def _answer(text: str, history: list, lang: str, owner: bool) -> str:
   """Code routes by intent; the LLM only writes the final answer.
   Order matters: explicit 'search' beats 'jadwal' ("cari jadwal misa...").
   Guests are stopped in code, before the LLM, so no prompt can talk past it."""
-  if not owner and (is_email_question(text) or wants_calendar_change(text)):
+  if _locked(text, owner):
     return LOCKED[lang].format(config.OWNER_NAME)
 
   if is_email_question(text):
@@ -121,7 +126,7 @@ def _answer(text: str, history: list, lang: str, owner: bool) -> str:
 
 def ask_text(text: str, history: list, last_lang: str, owner: bool = False) -> Reply:
   lang = detect_text(text, last_lang)
-  return Reply(_answer(text, history, lang, owner), lang)
+  return Reply(_answer(text, history, lang, owner), lang, blocked=_locked(text, owner))
 
 
 def ask_voice(audio: bytes, history: list, last_lang: str, owner: bool = False) -> Reply:
@@ -130,7 +135,7 @@ def ask_voice(audio: bytes, history: list, last_lang: str, owner: bool = False) 
     return Reply(NOT_HEARD[last_lang], last_lang, "")
   # Whisper hears the accent, so trust it first; fall back to text detection.
   lang = normalize(whisper_lang, detect_text(heard, last_lang))
-  return Reply(_answer(heard, history, lang, owner), lang, heard)
+  return Reply(_answer(heard, history, lang, owner), lang, heard, _locked(heard, owner))
 
 
 def speak(reply: Reply) -> bytes:

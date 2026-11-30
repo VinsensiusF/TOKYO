@@ -24,6 +24,8 @@ ALLOWED_CHAT_IDS = {
 }
 # Telegram family: approved by the owner with a button, saved here (never committed).
 FAMILY_FILE = os.getenv("FAMILY_FILE", "family.json")
+# What family asked + access changes; only the owner can read it.
+ACTIVITY_FILE = os.getenv("ACTIVITY_FILE", "activity.jsonl")
 # Web passwords. Nobody gets in without one; empty = that role can't log in on the web.
 WEB_PASSWORD = os.getenv("WEB_PASSWORD", "")        # owner: everything
 FAMILY_PASSWORD = os.getenv("FAMILY_PASSWORD", "")  # family: schedule only

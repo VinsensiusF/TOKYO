@@ -18,6 +18,7 @@ services:
       - GOOGLE_TOKEN=/secrets/token.json
       - GOOGLE_CREDENTIALS=/secrets/credentials.json
       - FAMILY_FILE=/secrets/family.json
+      - ACTIVITY_FILE=/secrets/activity.jsonl
     volumes: &vols
       - ./secrets:/secrets
       - hf:/root/.cache/huggingface   # whisper model downloads once

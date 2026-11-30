@@ -3,7 +3,7 @@ import streamlit as st
 from streamlit_folium import st_folium
 
 import config
-from core import assistant, context
+from core import activity, assistant, context
 from core.auth import check_password
 from services.calendar_svc import add_deadline, get_deadlines_list
 from services.map_svc import get_madrid_map
@@ -23,7 +23,11 @@ if not ss.role:
       role = check_password(pw)
       if role:
         ss.role = role
+        activity.log("owner_login" if role == "owner" else "login",
+                     "Owner" if role == "owner" else "Family", "web")
         st.rerun()
+      if role is False:
+        activity.log("login_failed", "Someone", "web")
       st.error("Terlalu banyak percobaan. Coba lagi nanti." if role is None
                else "Password salah.")
   st.stop()
@@ -38,7 +42,8 @@ ss.setdefault("speak_text", True)
 st.title("⚡ TOKYO")
 st.caption("Tracks Obligations, Keeps You On-time")
 if not ss.owner:
-  st.info(f"👋 Mode keluarga: tanya jadwal {config.OWNER_NAME} di sini.")
+  st.info(f"👋 Mode keluarga: tanya jadwal {config.OWNER_NAME} di sini. "
+          f"Pertanyaanmu bisa dilihat oleh {config.OWNER_NAME}.")
 
 # --- SIDEBAR ---
 with st.sidebar:
@@ -55,6 +60,8 @@ with st.sidebar:
               else "⚠️ Google Calendar belum terhubung.")
 
   if ss.owner:
+    with st.expander("👀 Aktivitas keluarga"):
+      st.text(activity.format_recent(20))
     with st.expander("➕ Tambah agenda"):
       title = st.text_input("Judul")
       date = st.date_input("Tanggal")
@@ -94,6 +101,9 @@ def history() -> list:
 
 
 def respond(reply: assistant.Reply, user_text: str, voice_in: bool) -> None:
+  if not ss.owner:
+    activity.log("blocked" if reply.blocked else "asked", "Family", "web",
+                 ("🎙️ " if voice_in else "") + user_text)
   ss.lang = reply.lang
   ss.messages.append({"role": "user", "content": ("🎙️ " if voice_in else "") + user_text})
   msg = {"role": "assistant", "content": reply.text}

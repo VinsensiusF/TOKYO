@@ -17,7 +17,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler,
                           ContextTypes, MessageHandler, filters)
 
 import config
-from core import assistant, family
+from core import activity, assistant, family
 from core.voice import wav_to_ogg
 
 logging.basicConfig(level=logging.INFO)
@@ -57,6 +57,7 @@ async def _stranger(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
   if user and user.username:
     name += f" (@{user.username})"
   family.set_status(chat.id, "pending", name)
+  activity.log("requested", name, "Telegram")
   buttons = InlineKeyboardMarkup([[
       InlineKeyboardButton("✅ Approve", callback_data=f"fam:approve:{chat.id}"),
       InlineKeyboardButton("❌ Deny", callback_data=f"fam:deny:{chat.id}"),
@@ -86,6 +87,18 @@ def members_only(handler):
       return
     await handler(update, ctx, role == "owner")
   return wrapped
+
+
+def _who(update: Update) -> str:
+  """The name the owner approved them under (can't be changed by them later)."""
+  saved = family.approved().get(str(update.effective_chat.id))
+  user = update.effective_user
+  return saved or (user.full_name if user else str(update.effective_chat.id))
+
+
+def _log_family(update: Update, owner: bool, text: str, reply: assistant.Reply) -> None:
+  if not owner:
+    activity.log("blocked" if reply.blocked else "asked", _who(update), "Telegram", text)
 
 
 def owner_only(handler):
@@ -123,6 +136,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE, owner: bool):
   history, lang = _state(ctx)
   await update.effective_chat.send_action(ChatAction.TYPING)
   reply = await asyncio.to_thread(assistant.ask_text, text, list(history), lang, owner)
+  _log_family(update, owner, text, reply)
   _remember(ctx, text, reply)
   await update.message.reply_text(reply.text)
   if ctx.chat_data.get("voice_always"):
@@ -136,6 +150,7 @@ async def on_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE, owner: bool):
   file = await (update.message.voice or update.message.audio).get_file()
   audio = bytes(await file.download_as_bytearray())
   reply = await asyncio.to_thread(assistant.ask_voice, audio, list(history), lang, owner)
+  _log_family(update, owner, f"🎙️ {reply.heard or '(not heard)'}", reply)
   if reply.heard:
     _remember(ctx, reply.heard, reply)
     await update.message.reply_text(f"🎙️ {reply.heard}\n\n{reply.text}")
@@ -161,7 +176,8 @@ async def cmd_reset(update: Update, ctx: ContextTypes.DEFAULT_TYPE, owner: bool)
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE, owner: bool):
   if owner:
     intro = ("⚡ TOKYO online (owner). Type or send a voice note in Indonesian, "
-             "English or Spanish. /family manages who can see your schedule.")
+             "English or Spanish. /family manages who can see your schedule, "
+             "/activity shows what they asked.")
   else:
     intro = (f"⚡ Hi! I'm TOKYO, {OWNER}'s assistant. Ask me about {OWNER}'s "
              "schedule, e.g. \"what's on tomorrow?\"")
@@ -187,6 +203,7 @@ async def on_decision(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
   chat_id = int(chat_id)
   approved = action == "approve"
   name = family.set_status(chat_id, "approved" if approved else "denied")
+  activity.log("approved" if approved else "denied", name or str(chat_id), "Telegram")
   await query.answer()
   await query.edit_message_text(
       f"{'✅ Approved' if approved else '❌ Denied'}: {name} (ID {chat_id})\n"
@@ -195,7 +212,8 @@ async def on_decision(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     try:
       await ctx.bot.send_message(
           chat_id, f"✅ {OWNER} let you in! Ask me about {OWNER}'s schedule, "
-                   "e.g. \"what's on tomorrow?\"")
+                   "e.g. \"what's on tomorrow?\"\n"
+                   f"ℹ️ {OWNER} can see the questions you ask here.")
     except Exception as e:
       log.warning("Could not notify %s: %s", chat_id, e)
 
@@ -210,7 +228,7 @@ async def cmd_family(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
   lines = [f"• {name} — /remove_{cid}" for cid, name in people.items()]
   await update.message.reply_text(
       "👨‍👩‍👧 Can see your schedule:\n" + "\n".join(lines) +
-      "\n\nTap a /remove link to take away access.")
+      "\n\nTap a /remove link to take away access. /activity shows what they asked.")
 
 
 @owner_only
@@ -222,7 +240,17 @@ async def cmd_remove(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("Use /family and tap a /remove link.")
     return
   name = family.set_status(int(arg), None)  # forgotten: they must ask again
+  activity.log("removed", name or arg, "Telegram")
   await update.message.reply_text(f"🚫 Removed {name or arg}. They'd need your approval again.")
+
+
+@owner_only
+async def cmd_activity(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+  """/activity = last 15 entries, /activity 50 = last 50."""
+  n = int(ctx.args[0]) if ctx.args and ctx.args[0].isdigit() else 15
+  text = "👀 Family activity (newest last):\n\n" + activity.format_recent(min(n, 100))
+  for i in range(0, len(text), 4000):  # Telegram's message size limit
+    await update.message.reply_text(text[i:i + 4000])
 
 
 async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE):
@@ -243,6 +271,7 @@ def main():
   app.add_handler(CommandHandler("id", cmd_id))
   app.add_handler(CommandHandler("family", cmd_family))
   app.add_handler(CommandHandler("remove", cmd_remove))
+  app.add_handler(CommandHandler("activity", cmd_activity))
   app.add_handler(MessageHandler(filters.Regex(r"^/remove_-?\d+"), cmd_remove))
   app.add_handler(CallbackQueryHandler(on_decision, pattern=r"^fam:"))
   app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, on_voice))
