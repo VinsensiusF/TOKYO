@@ -168,7 +168,7 @@ This lets TOKYO read **your** calendar and email.
 
 ```bash
 docker compose up -d --build                         # first time: ~5-10 min
-docker compose exec ollama ollama pull qwen2.5:7b    # the AI brain, ~4.7 GB
+docker compose exec ollama ollama pull qwen2.5:3b    # the AI brain, ~1.9 GB
 ```
 
 ### Step 4 — Log in with your Google account
@@ -246,7 +246,7 @@ flowchart LR
     R -->|email| G[Gmail<br/>read-only]
     R -->|search| S[Web search<br/>+ page reader]
     R -->|schedule| C[Google Calendar<br/>formatted by code]
-    R -->|chat| L[Qwen 2.5 7B<br/>local AI]
+    R -->|chat| L[Qwen 2.5 3B<br/>local AI]
     G --> L
     S --> L
     C --> A
@@ -280,7 +280,7 @@ A small local AI is like a talented new intern: great at writing a friendly sent
 
 That's why schedule answers are instant (~0.1 s): the fastest, most accurate AI call is the one you don't make.
 
-**Why Qwen 2.5 7B?** It's trained on 29+ languages including Indonesian and handles tool calling well. We started with the 3B version; it was fine for chat but misread a simple table of mass times. The 7B read it correctly. Switching is one line in `.env`.
+**Why Qwen 2.5 3B?** It's trained on 29+ languages including Indonesian, handles tool calling well, and fits a cheap 8 GB server. In our side-by-side test of TOKYO's AI jobs it scored 22/27 against 24/27 for the 7B, while answering about 2× faster (7 s vs 16 s on 4 cores). The 7B is better at email summaries and phishing warnings; switching is one line in `.env`.
 
 ---
 
@@ -345,20 +345,20 @@ Click a question to open it.
 </details>
 
 <details>
-<summary><b>💻 My computer only has 8 GB RAM. Can I still use it?</b></summary>
+<summary><b>🧠 Can I use a bigger, smarter model?</b></summary>
 
 <br>
 
-**Yes,** with the smaller model:
+**Yes,** if you have 16 GB RAM. The 7B model is better at email summaries and phishing warnings, but about 2× slower:
 
-1. In `.env`, set `LLM_MODEL=qwen2.5:3b`
+1. In `.env`, set `LLM_MODEL=qwen2.5:7b`
 2. Run:
    ```bash
-   docker compose exec ollama ollama pull qwen2.5:3b
+   docker compose exec ollama ollama pull qwen2.5:7b
    docker compose up -d web bot
    ```
 
-Schedules, email and weather stay just as accurate, because code handles them. Only web-search answers get weaker.
+Schedules stay exactly the same either way, because code answers them, not the AI.
 
 </details>
 
@@ -440,7 +440,7 @@ tokyo-assistant/
 
 | Layer | Tool | Why |
 |---|---|---|
-| AI model | Ollama + `qwen2.5:7b` | Runs on CPU; swap models with one env var |
+| AI model | Ollama + `qwen2.5:3b` | Runs on CPU; swap models with one env var |
 | Speech-to-text | faster-whisper `small` (int8) | Multilingual, detects language, fast on CPU |
 | Text-to-speech | Piper | Local; Indonesian, English, Spanish voices |
 | Language detection | Stopword vote + `langdetect` | Reliable on short questions |
@@ -458,7 +458,7 @@ tokyo-assistant/
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LLM_MODEL` | `qwen2.5:7b` | AI model; `qwen2.5:3b` for 8 GB machines |
+| `LLM_MODEL` | `qwen2.5:3b` | AI model; `qwen2.5:7b` is smarter but needs 16 GB |
 | `WHISPER_MODEL` | `small` | `base` = faster; `medium` = better with accents, ~1.5 GB |
 | `DEFAULT_LANG` | `id` | Language until TOKYO hears you (`id`, `en`, `es`) |
 | `TELEGRAM_TOKEN` | — | From @BotFather |
@@ -477,13 +477,13 @@ tokyo-assistant/
 <details>
 <summary><b>🌍 Deploy to a VPS (24/7 + phone access)</b></summary>
 
-**Sizing (measured):** TOKYO with the 7B model used about **7.1 GB RAM**.
+**Sizing (measured):** the 3B model uses about **2.5 GB RAM**, the whole app about 4 GB with voice.
 
-| | Minimum | Recommended |
+| | Minimum (3B) | For the 7B model |
 |---|---|---|
-| RAM | 8 GB + 4 GB swap | **12–16 GB** |
-| CPU | 4 vCPU | **8 vCPU** |
-| Disk | 40 GB | 80 GB |
+| RAM | **8 GB** + 2 GB swap | 16 GB |
+| CPU | 4 vCPU | 8 vCPU |
+| Disk | 30 GB | 40 GB |
 
 x86 and ARM both work. Cheapest fit: Oracle Cloud Always Free (4 ARM cores, 24 GB, €0, but capacity is often full).
 
@@ -500,7 +500,7 @@ scp secrets/token.json secrets/credentials.json user@VPS_IP:~/tokyo-assistant/se
 nano Caddyfile                      # set your domain
 sudo chown -R 1000:1000 secrets     # the app runs as user 1000, not root
 docker compose --profile prod up -d --build
-docker compose exec ollama ollama pull qwen2.5:7b
+docker compose exec ollama ollama pull qwen2.5:3b
 ```
 
 Add a DNS `A` record pointing your subdomain to the VPS IP; Caddy gets the HTTPS certificate automatically. HTTPS is required because browsers only allow the microphone on secure pages.
@@ -536,7 +536,7 @@ The end-to-end tests create one `🧪 TOKYO e2e` event a few days ahead, have th
 | Symptom | Fix |
 |---|---|
 | `failed to connect to the docker API` | Open Docker Desktop / OrbStack first |
-| `model "qwen2.5:7b" not found` | `docker compose exec ollama ollama pull qwen2.5:7b` |
+| `model "qwen2.5:3b" not found` | `docker compose exec ollama ollama pull qwen2.5:3b` |
 | `token.json missing or invalid` | Run Step 4 (Google login) |
 | `invalid_grant` | App still in "Testing": publish it, delete `secrets/token.json`, log in again |
 | "Gmail connection failed" | Delete `secrets/token.json`, log in again, tick both boxes |
