@@ -113,7 +113,7 @@ A few principles shaped every decision in TOKYO, including the ones that made it
 | 🔒 **Privacy by default** | Your emails, calendar and voice are processed on your own machine. Nothing is sent to an AI company. |
 | 🎯 **Accuracy over eloquence** | When an answer must be exact, like class times and rooms, code reads it straight from your calendar. The AI only writes what can afford to sound human. |
 | 🤝 **Honest about its limits** | If the calendar is unreachable or a search finds nothing, TOKYO says so instead of guessing. Web answers name their source. |
-| 🛡️ **Least privilege** | Email is read-only. The calendar is only written to when you ask. Access is locked to you by password and chat ID. |
+| 🛡️ **Least privilege** | Email is read-only. The calendar is only written to when you ask. Only people you approve can see your schedule; email and calendar changes are locked to you by password and chat ID. |
 | 🗣️ **Your language, not its own** | It follows the language you speak, from one sentence to the next. |
 | 🏠 **Yours to own** | Open models, free services, no subscription. It runs on hardware you control, and you can switch it off or remove it completely at any time. |
 
@@ -146,8 +146,10 @@ mkdir -p secrets
 Open `.env` and set at least:
 
 ```
-WEB_PASSWORD=choose-a-strong-password
-DEFAULT_LANG=en          # id | en | es
+WEB_PASSWORD=choose-a-strong-password   # you: everything
+FAMILY_PASSWORD=another-password        # family: your schedule only (optional)
+OWNER_NAME=Alex                         # how TOKYO names you to family
+DEFAULT_LANG=en                         # id | en | es
 ```
 
 ### Step 2 — Create your own Google key (one time, ~10 min)
@@ -187,7 +189,7 @@ docker compose restart web bot
 
 ### Step 5 — Say hi 👋
 
-Open **[http://localhost:8501](http://localhost:8501)**, enter your password, and try:
+Open **[http://localhost:8501](http://localhost:8501)**, enter your `WEB_PASSWORD`, and try:
 
 - *"What do I have tomorrow?"*
 - *"What should I wear today?"*
@@ -199,8 +201,9 @@ The first answer takes about a minute while the model loads into memory. After t
 
 1. In Telegram, message **@BotFather**, send `/newbot`, and copy the token into `.env` as `TELEGRAM_TOKEN=...`
 2. Run `docker compose up -d bot`
-3. Send "hi" to your new bot. It replies with your **chat ID** (it ignores strangers).
-4. Put that number in `.env` as `ALLOWED_CHAT_IDS=...`, then run `docker compose up -d bot` again.
+3. Send `/id` to your new bot. It replies with your **chat ID**.
+4. Put that number in `.env` as `ALLOWED_CHAT_IDS=...`, then run `docker compose up -d bot` again. Your chat is now the **owner**.
+5. **Family:** when someone else messages the bot, you get a message with **✅ Approve / ❌ Deny**. Until you approve, they see nothing. `/family` lists who has access and lets you remove them.
 
 Now send it a voice note. 🎧
 
@@ -363,9 +366,16 @@ Schedules, email and weather stay just as accurate, because code handles them. O
 
 <br>
 
-**Not yet.** One installation = one person (one Google login, one password).
+**One owner, plus family you approve.** One installation = one person's calendar and email.
 
-For now, each person runs their own copy (see [Getting started](#-getting-started)). Multi-user support is on the roadmap.
+Family can ask about the owner's schedule (and the weather), but only once let in:
+
+- **Telegram:** a stranger's first message sends the owner an **Approve / Deny** button; nothing is answered before that. Group chats are ignored. `/family` lists and removes people.
+- **Web:** nobody gets in without a password. `FAMILY_PASSWORD` = schedule only; `WEB_PASSWORD` = owner.
+
+Reading email and adding or changing events only works for the owner. This is enforced in code before the AI sees the message, and family chats have no calendar-writing tool at all.
+
+For several people with their own calendars, each person runs their own copy (see [Getting started](#-getting-started)).
 
 </details>
 
@@ -379,7 +389,7 @@ For now, each person runs their own copy (see [Getting started](#-getting-starte
 - ✅ Serve it over **HTTPS** (Caddy does this automatically on a VPS).
 - ✅ Set a **strong `WEB_PASSWORD`**.
 
-⚠️ Anyone who knows that password can read your calendar and email through TOKYO, so never share it.
+⚠️ Anyone with `FAMILY_PASSWORD` can see your **schedule** (event names, times, locations), so share it only with family. Anyone with `WEB_PASSWORD` can read your email and change your calendar, so never share that one.
 
 </details>
 
@@ -391,15 +401,17 @@ For now, each person runs their own copy (see [Getting started](#-getting-starte
 ```
 tokyo-assistant/
 ├── main.py                 # Web app (Streamlit): chat, mic, weather, agenda, map
-├── bot.py                  # Telegram bot: text, voice notes, /voice, /reset
+├── bot.py                  # Telegram bot: text, voice, family approval, /family
 ├── google_login.py         # One-time Google login (runs inside Docker)
 ├── config.py               # All settings, read from .env
 ├── core/
-│   ├── assistant.py        # Shared core: routing, tools, replies
+│   ├── assistant.py        # Shared core: routing, tools, replies, family/owner lock
+│   ├── auth.py             # Web passwords (owner / family) + wrong-try lockout
+│   ├── family.py           # Telegram family list (approved / pending / denied)
 │   ├── brain.py            # Ollama client, tool loop, search-query rewriter
 │   ├── context.py          # System prompt with live calendar + weather (5-min cache)
 │   ├── dates.py            # "besok", "viernes", "this week" → actual dates
-│   ├── intents.py          # Email / search keyword detection
+│   ├── intents.py          # Email / search / calendar-change keyword detection
 │   ├── lang.py             # Language detection + voice per language
 │   └── voice.py            # Whisper (ears) + Piper (mouth) + OGG conversion
 ├── services/
@@ -409,7 +421,7 @@ tokyo-assistant/
 │   ├── weather_svc.py      # Open-Meteo forecast
 │   └── map_svc.py          # OpenStreetMap map for the web sidebar
 ├── scripts/download_voices.sh
-├── secrets/                # YOUR token.json + credentials.json (never committed)
+├── secrets/                # YOUR token.json, credentials.json, family.json (never committed)
 ├── Dockerfile
 ├── docker-compose.yml      # ollama, web, bot, caddy (caddy only with --profile prod)
 ├── Caddyfile
@@ -444,8 +456,11 @@ tokyo-assistant/
 | `WHISPER_MODEL` | `small` | `base` = faster; `medium` = better with accents, ~1.5 GB |
 | `DEFAULT_LANG` | `id` | Language until TOKYO hears you (`id`, `en`, `es`) |
 | `TELEGRAM_TOKEN` | — | From @BotFather |
-| `ALLOWED_CHAT_IDS` | — | Comma-separated chat IDs allowed to use the bot |
-| `WEB_PASSWORD` | — | **Required** before exposing the web app |
+| `OWNER_NAME` | `the owner` | How TOKYO names you to family |
+| `ALLOWED_CHAT_IDS` | — | Comma-separated **owner** chat IDs; owners approve family with a button |
+| `WEB_PASSWORD` | — | Owner password for the web app (**required**) |
+| `FAMILY_PASSWORD` | — | Web password for family: schedule only. Empty = no family web access |
+| `FAMILY_FILE` | `family.json` | Approved Telegram family (in `secrets/` under Docker, never committed) |
 | `OLLAMA_URL` | `http://localhost:11434` | Overridden to `http://ollama:11434` in Docker |
 | `TZ_NAME` | `Europe/Madrid` | Timezone for dates and schedules |
 
@@ -540,7 +555,7 @@ Logs: `docker compose logs --tail 50 web` (or `bot`, `ollama`).
 
 - **Keys never touch Git:** `.env`, `secrets/`, `token.json`, `credentials.json` are in `.gitignore`.
 - **Least privilege:** Gmail is read-only; calendar writes only happen when you ask.
-- **Locked doors:** web app needs `WEB_PASSWORD`; the bot only answers `ALLOWED_CHAT_IDS`; the AI has no public port; the web app binds to `127.0.0.1` and is exposed only through Caddy.
+- **Locked doors:** nothing is shown without a password (web) or your approval (Telegram); family can only read the schedule; email and calendar changes need `WEB_PASSWORD` or an owner chat ID; 5 wrong web passwords = 10 min lockout; the AI has no public port; the web app binds to `127.0.0.1` and is exposed only through Caddy.
 - **Phishing awareness:** emails asking you to log in, verify, pay or reset a password come with a warning.
 - **Revoke anytime:** [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
 </details>

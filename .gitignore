@@ -7,3 +7,4 @@ voices/
 __pycache__/
 *.mp3
 .DS_Store
+family.json

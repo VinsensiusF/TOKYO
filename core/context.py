@@ -44,10 +44,22 @@ def weather():
   return cached("weather", get_madrid_weather)
 
 
-def build_system_prompt(lang: str, user_text: str, extra: str = "") -> str:
+def build_system_prompt(lang: str, user_text: str, extra: str = "", owner: bool = True) -> str:
   now = datetime.now(ZoneInfo(config.TZ)).strftime("%A %d %B %Y, %H:%M")
   agenda = format_agenda(events(), days_asked(user_text), lang)
-  return f"""You are TOKYO (Tracks Obligations, Keeps You On-time), a sharp, friendly personal assistant for a Master's student in Madrid. Style: casual, tactical, to the point.
+  if owner:
+    who = ("You are TOKYO (Tracks Obligations, Keeps You On-time), a sharp, friendly "
+           "personal assistant for a Master's student in Madrid. You are talking to "
+           "that student. Style: casual, tactical, to the point.")
+  else:
+    who = (f"You are TOKYO, the personal assistant of {config.OWNER_NAME}, a Master's "
+           f"student in Madrid. You are talking to a family member or friend of "
+           f"{config.OWNER_NAME}, NOT to {config.OWNER_NAME}. The CALENDAR below is "
+           f"{config.OWNER_NAME}'s, so refer to them by name. You may share "
+           f"{config.OWNER_NAME}'s schedule and the weather. You can NOT read email and "
+           f"can NOT add, change or delete events: if asked, say only "
+           f"{config.OWNER_NAME} can do that after logging in. Style: warm, polite, short.")
+  return f"""{who}
 
 LANGUAGE: Reply ONLY in {name(lang)}. Match the user's tone (casual stays casual).
 

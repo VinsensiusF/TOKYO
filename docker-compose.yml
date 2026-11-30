@@ -17,6 +17,7 @@ services:
       - OLLAMA_URL=http://ollama:11434
       - GOOGLE_TOKEN=/secrets/token.json
       - GOOGLE_CREDENTIALS=/secrets/credentials.json
+      - FAMILY_FILE=/secrets/family.json
     volumes: &vols
       - ./secrets:/secrets
       - hf:/root/.cache/huggingface   # whisper model downloads once

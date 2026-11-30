@@ -1,25 +1,34 @@
 """TOKYO web app (Streamlit). Run: streamlit run main.py"""
-import hmac
-
 import streamlit as st
 from streamlit_folium import st_folium
 
 import config
 from core import assistant, context
+from core.auth import check_password
 from services.calendar_svc import add_deadline, get_deadlines_list
 from services.map_svc import get_madrid_map
 
 st.set_page_config(page_title="TOKYO", page_icon="⚡", layout="wide")
 
-# --- LOGIN: the app can read/write your calendar, so never leave it open ---
-if config.WEB_PASSWORD and not st.session_state.get("auth"):
-  pw = st.text_input("Password", type="password")
-  if pw and hmac.compare_digest(pw, config.WEB_PASSWORD):
-    st.session_state.auth = True
-    st.rerun()
-  st.stop()
-
+# --- LOGIN: nothing is shown without a password. Family password = schedule
+# only; owner password = email + calendar changes too (checked again in
+# core.assistant, so hiding buttons is not the only lock). ---
 ss = st.session_state
+ss.setdefault("role", None)  # None | "family" | "owner"
+if not ss.role:
+  st.title("⚡ TOKYO")
+  with st.form("login", clear_on_submit=True):
+    pw = st.text_input("Password", type="password")
+    if st.form_submit_button("Masuk") and pw:
+      role = check_password(pw)
+      if role:
+        ss.role = role
+        st.rerun()
+      st.error("Terlalu banyak percobaan. Coba lagi nanti." if role is None
+               else "Password salah.")
+  st.stop()
+ss.owner = ss.role == "owner"
+
 ss.setdefault("messages", [{"role": "assistant",
                             "content": "Halo! TOKYO online. Ada yang bisa kubantu hari ini?"}])
 ss.setdefault("lang", config.DEFAULT_LANG)
@@ -28,6 +37,8 @@ ss.setdefault("speak_text", True)
 
 st.title("⚡ TOKYO")
 st.caption("Tracks Obligations, Keeps You On-time")
+if not ss.owner:
+  st.info(f"👋 Mode keluarga: tanya jadwal {config.OWNER_NAME} di sini.")
 
 # --- SIDEBAR ---
 with st.sidebar:
@@ -43,18 +54,25 @@ with st.sidebar:
   st.markdown(get_deadlines_list(events) if events is not None
               else "⚠️ Google Calendar belum terhubung.")
 
-  with st.expander("➕ Tambah agenda"):
-    title = st.text_input("Judul")
-    date = st.date_input("Tanggal")
-    if st.button("Simpan agenda") and title:
-      st.success(add_deadline(title, str(date)))
-      context.invalidate("agenda")
-      st.rerun()
+  if ss.owner:
+    with st.expander("➕ Tambah agenda"):
+      title = st.text_input("Judul")
+      date = st.date_input("Tanggal")
+      if st.button("Simpan agenda") and title:
+        st.success(add_deadline(title, str(date)))
+        context.invalidate("agenda")
+        st.rerun()
 
   st.divider()
   ss.speak_text = st.toggle("🔊 Jawab dengan suara", value=ss.speak_text)
   if st.button("🧹 Hapus percakapan"):
     ss.messages = ss.messages[:1]
+    st.rerun()
+
+  st.divider()
+  st.caption("🔓 Pemilik" if ss.owner else "👨‍👩‍👧 Keluarga")
+  if st.button("🔒 Keluar"):
+    ss.clear()  # forget role and chat, so emails don't stay on screen
     st.rerun()
 
   with st.expander("🗺️ Peta Madrid"):
@@ -92,13 +110,13 @@ def respond(reply: assistant.Reply, user_text: str, voice_in: bool) -> None:
 audio = st.audio_input("Bicara ke TOKYO", key=f"mic_{ss.mic_key}")
 if audio:
   with st.spinner("Mendengarkan & berpikir..."):
-    reply = assistant.ask_voice(audio.getvalue(), history(), ss.lang)
+    reply = assistant.ask_voice(audio.getvalue(), history(), ss.lang, owner=ss.owner)
   respond(reply, reply.heard or "(tidak terdengar)", voice_in=True)
   ss.mic_key += 1
   st.rerun()
 
 if prompt := st.chat_input("Ketik pesan untuk TOKYO..."):
   with st.spinner("TOKYO sedang berpikir..."):
-    reply = assistant.ask_text(prompt, history(), ss.lang)
+    reply = assistant.ask_text(prompt, history(), ss.lang, owner=ss.owner)
   respond(reply, prompt, voice_in=False)
   st.rerun()

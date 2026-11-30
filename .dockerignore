@@ -6,3 +6,4 @@ venv/
 voices/
 __pycache__/
 *.mp3
+family.json

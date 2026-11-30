@@ -34,3 +34,17 @@ def strip_intent(text: str) -> str:
   for p in SEARCH + ("google",) + FILLER:
     t = re.sub(rf"\b{re.escape(p)}\w*", " ", t, flags=re.I)
   return re.sub(r"\s+", " ", t).strip(" ?.!¿¡,")
+
+# Requests to change the calendar (owner-only). Whole words only, so
+# "dibatalkan"/"cancelled" (asking about a cancelled class) don't count.
+CHANGE = ("tambah", "tambahkan", "simpan", "catat", "ubah", "ganti", "hapus",
+          "pindah", "pindahkan", "batalkan", "jadwalkan",
+          "add", "save", "change", "edit", "delete", "remove", "cancel", "move",
+          "reschedule", "schedule a",
+          "agrega", "anade", "guarda", "apunta", "cambia", "modifica", "borra",
+          "elimina", "cancela", "mueve")
+
+
+def wants_calendar_change(text: str) -> bool:
+  t = _norm(text)
+  return any(re.search(rf"\b{re.escape(p)}\b", t) for p in CHANGE)
