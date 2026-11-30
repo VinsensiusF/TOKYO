@@ -60,7 +60,9 @@ class TokyoBrain:
         {"role": "user", "content": text},
     ]
     query = self._chat(messages, use_tools=False, temperature=0, num_predict=30)
-    return (query.get("content") or text).strip().strip('"').splitlines()[0]
+    lines = (query.get("content") or "").strip().strip('"').splitlines()
+    # Empty model output must not crash the search: fall back to the raw message.
+    return next((l.strip() for l in lines if l.strip()), text)
 
   def generate_response(self, system_prompt: str, history: list,
                         user_message: str, use_tools: bool = True) -> str:

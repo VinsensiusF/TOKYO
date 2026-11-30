@@ -6,8 +6,10 @@ import re
 from core.dates import _norm
 
 EMAIL = ("email", "e-mail", "mail", "gmail", "inbox", "surel", "correo")
-SEARCH = ("cari", "search", "google", "look up", "find out", "busca",
+SEARCH = ("cari", "search", "look up", "find out", "busca",
           "internet", "online", "berita", "news", "noticia")
+# "google it" is a search, "google calendar" is not (that's an add/schedule request).
+GOOGLE = re.compile(r"\bgoogl\w*\b(?!\s+(calendar|kalender|calendario))")
 
 
 def _starts(text: str, prefixes: tuple[str, ...]) -> bool:
@@ -20,7 +22,8 @@ def is_email_question(text: str) -> bool:
 
 
 def wants_search(text: str) -> bool:
-  return _starts(_norm(text), SEARCH)
+  t = _norm(text)
+  return _starts(t, SEARCH) or GOOGLE.search(t) is not None
 
 FILLER = ("tolong", "dong", "please", "can you", "could you", "bisa", "kakak",
           "aku", "saya", "informasi", "info", "mengenai", "tentang")
@@ -28,6 +31,6 @@ FILLER = ("tolong", "dong", "please", "can you", "could you", "bisa", "kakak",
 def strip_intent(text: str) -> str:
   """'Cari jadwal misa di X' -> 'jadwal misa di X': a cleaner fallback query."""
   t = text
-  for p in SEARCH + FILLER:
+  for p in SEARCH + ("google",) + FILLER:
     t = re.sub(rf"\b{re.escape(p)}\w*", " ", t, flags=re.I)
   return re.sub(r"\s+", " ", t).strip(" ?.!¿¡,")
