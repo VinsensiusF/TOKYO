@@ -113,7 +113,7 @@ A few principles shaped every decision in TOKYO, including the ones that made it
 | 🔒 **Privacy by default** | Your emails, calendar and voice are processed on your own machine. Nothing is sent to an AI company. |
 | 🎯 **Accuracy over eloquence** | When an answer must be exact, like class times and rooms, code reads it straight from your calendar. The AI only writes what can afford to sound human. |
 | 🤝 **Honest about its limits** | If the calendar is unreachable or a search finds nothing, TOKYO says so instead of guessing. Web answers name their source. |
-| 🛡️ **Least privilege** | Email is read-only. The calendar is only written to when you ask. Only people you approve can see your schedule; email and calendar changes are locked to you by password and chat ID. |
+| 🛡️ **Least privilege** | Email is read-only. The calendar is only written to when you ask, and edits or deletes wait for your ✅. Only people you approve can see your schedule; email and calendar changes are locked to you by password and chat ID. |
 | 🗣️ **Your language, not its own** | It follows the language you speak, from one sentence to the next. |
 | 🏠 **Yours to own** | Open models, free services, no subscription. It runs on hardware you control, and you can switch it off or remove it completely at any time. |
 
@@ -193,6 +193,7 @@ Open **[http://localhost:8501](http://localhost:8501)**, enter your `WEB_PASSWOR
 
 - *"What do I have tomorrow?"*
 - *"What should I wear today?"*
+- *"Move Friday's meeting to 15:00"* or *"delete tomorrow's gym"*: TOKYO shows exactly what will change and waits for your ✅ (owner only; subscribed calendars like a campus timetable are read-only)
 - 🎙️ Press the mic and ask anything in Indonesian, English or Spanish
 
 The first answer takes about a minute while the model loads into memory. After that it's much faster.
@@ -385,10 +386,12 @@ For several people with their own calendars, each person runs their own copy (se
 
 <br>
 
-**Yes, if you do both:**
+**Yes.** TOKYO ships hardened; you only need to:
 
-- ✅ Serve it over **HTTPS** (Caddy does this automatically on a VPS).
-- ✅ Set a **strong `WEB_PASSWORD`**.
+- ✅ Serve it over **HTTPS** (Caddy does this automatically on a VPS, with security headers).
+- ✅ Set a **strong `WEB_PASSWORD`** (and `FAMILY_PASSWORD` only if family should use the web).
+
+Already built in: nothing visible without a password; wrong-password limits per visitor *and* in total (a stranger can't lock you out); message limits for family; no error details or stack traces shown to visitors; containers run as a normal user, not root; the web port only listens on `localhost`; Streamlit usage statistics are off; the Telegram bot token is kept out of the logs.
 
 ⚠️ Anyone with `FAMILY_PASSWORD` can see your **schedule** (event names, times, locations), so share it only with family. Anyone with `WEB_PASSWORD` can read your email and change your calendar, so never share that one.
 
@@ -409,6 +412,7 @@ tokyo-assistant/
 │   ├── assistant.py        # Shared core: routing, tools, replies, family/owner lock
 │   ├── auth.py             # Web passwords (owner / family) + wrong-try lockout
 │   ├── family.py           # Telegram family list (approved / pending / denied)
+│   ├── edits.py            # Edit/delete events: AI proposes, owner confirms with ✅
 │   ├── activity.py         # Family activity log (/activity, owner sidebar)
 │   ├── brain.py            # Ollama client, tool loop, search-query rewriter
 │   ├── context.py          # System prompt with live calendar + weather (5-min cache)
@@ -417,7 +421,7 @@ tokyo-assistant/
 │   ├── lang.py             # Language detection + voice per language
 │   └── voice.py            # Whisper (ears) + Piper (mouth) + OGG conversion
 ├── services/
-│   ├── calendar_svc.py     # Google login, all calendars, add events, formatting
+│   ├── calendar_svc.py     # Google login, all calendars, add/edit/delete events, formatting
 │   ├── gmail_svc.py        # Recent inbox, important first, promos filtered
 │   ├── search_svc.py       # Search, read pages, pick one source, season filter
 │   ├── weather_svc.py      # Open-Meteo forecast
@@ -494,6 +498,7 @@ scp secrets/token.json secrets/credentials.json user@VPS_IP:~/tokyo-assistant/se
 
 # On the VPS
 nano Caddyfile                      # set your domain
+sudo chown -R 1000:1000 secrets     # the app runs as user 1000, not root
 docker compose --profile prod up -d --build
 docker compose exec ollama ollama pull qwen2.5:7b
 ```
@@ -512,26 +517,17 @@ Update: `git pull && docker compose --profile prod up -d --build`
 </details>
 
 <details>
-<summary><b>🧪 Testing, layer by layer</b></summary>
+<summary><b>🧪 Testing</b></summary>
 
 ```bash
-# Brain + calendar + language
-docker compose exec web python -c "from core import assistant as a; print(a.ask_text('What do I have tomorrow?', [], 'en'))"
-
-# Voice round trip: Piper speaks, Whisper listens
-docker compose exec web python -c "
-from core.assistant import Reply, speak; from core.voice import transcribe
-print(transcribe(speak(Reply('Hola, soy TOKYO. Hoy hace sol.','es'))))"
-
-# Language detection
-docker compose exec web python -c "
-from core.lang import detect_text
-for t in ['¿Qué tengo el miércoles?', 'What should I wear?', 'besok ada apa']:
-    print(repr(t), '->', detect_text(t, 'en'))"
-
-# Raw web search material
-docker compose exec web python -c "from services.search_svc import web_search; print(web_search('Museo del Prado horario'))"
+scripts/test.sh            # ~170 offline tests, ~30 s: no Google, no AI, no network
+scripts/test.sh -m e2e     # end-to-end: real AI + real Google Calendar/Gmail + real voice
+scripts/test.sh -k bot     # just the Telegram tests (any pytest option works)
 ```
+
+The offline tests run inside the same Docker image as production and can never touch your Google account (they fail loudly if they try). They cover language/date understanding, the family/owner lock (including prompt-injection attempts), passwords and rate limits, the Telegram bot (strangers, approval, groups, buttons, spam), the web app (login, family vs owner, errors, confirm buttons), calendar edits, and files written by the web app and bot at the same time. They also run on GitHub for every push (`.github/workflows/tests.yml`).
+
+The end-to-end tests create one `🧪 TOKYO e2e` event a few days ahead, have the AI move and delete it, check the result directly with Google, and always remove it again. Gmail is only read.
 </details>
 
 <details>
@@ -572,7 +568,7 @@ Logs: `docker compose logs --tail 50 web` (or `bot`, `ollama`).
 - **"Next week"** isn't supported yet; schedules cover 7 days.
 - **Whisper `small`** sometimes mishears words; `medium` is more accurate but heavier.
 - **Google Tasks / Reminders** aren't read, only Calendar events.
-- **Single user** per installation.
+- **One owner** per installation (family can be approved for schedule-only access).
 </details>
 
 ---
@@ -583,7 +579,10 @@ Logs: `docker compose logs --tail 50 web` (or `bot`, `ollama`).
 - [ ] ⏰ Alarm 2 hours before the first class
 - [ ] ⚡ Streaming replies (see text while the AI is still writing)
 - [ ] ✅ Google Tasks for assignments
-- [ ] 📆 "Next week" and date ranges
+- [x] 📆 "Next week" ("minggu depan", "semana que viene")
+- [ ] 📆 Specific dates ("12 December") and ranges
+- [x] 👨‍👩‍👧 Family access: approved people can ask about your schedule
+- [x] ✏️ Edit and delete events, confirmed with a button
 - [ ] 👥 Multi-user: one server, separate Google login per person
 - [ ] 🔎 Self-hosted SearXNG search (no rate limits)
 

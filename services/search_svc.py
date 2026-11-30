@@ -19,6 +19,7 @@ TIME = re.compile(r"\b\d{1,2}[:.h]\d{2}\b|\b\d{1,2}\s?(am|pm|h)\b", re.I)
 SEASON_HEAD = re.compile(
     r"horario\s+de\s+(verano|invierno)|\b(summer|winter)\s+(hours|schedule|timetable)", re.I)
 UA = {"User-Agent": "Mozilla/5.0 (TOKYO personal assistant)"}
+MAX_PAGE_BYTES = 2_000_000  # a huge file must not fill RAM
 
 
 def _domain(url: str) -> str:
@@ -59,8 +60,18 @@ def _page_text(url: str) -> str:
   try:
     import trafilatura
 
-    html = requests.get(url, headers=UA, timeout=6).text
-    return _keep_current_season(trafilatura.extract(html) or "")
+    if urlparse(url).scheme not in ("http", "https"):
+      return ""
+    with requests.get(url, headers=UA, timeout=6, stream=True) as r:
+      if "html" not in r.headers.get("Content-Type", "html"):
+        return ""  # PDFs, images, downloads: skip
+      body = b""
+      for chunk in r.iter_content(64_000):
+        body += chunk
+        if len(body) > MAX_PAGE_BYTES:
+          break
+    # bytes, not text: trafilatura detects the page encoding better than requests
+    return _keep_current_season(trafilatura.extract(body) or "")
   except Exception:
     return ""  # blocked, slow or broken page: just skip it
 

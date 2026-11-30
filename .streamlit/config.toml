@@ -1,0 +1,22 @@
+# Production settings for the web app.
+
+[server]
+headless = true
+port = 8501
+address = "0.0.0.0"            # inside Docker; the host only exposes 127.0.0.1:8501
+enableXsrfProtection = true
+enableCORS = true
+maxUploadSize = 10             # MB; voice notes are far smaller
+maxMessageSize = 50            # MB per websocket message
+
+[browser]
+gatherUsageStats = false       # don't send usage data to Streamlit
+serverAddress = "localhost"    # don't look up this machine's public IP on startup
+
+[client]
+showErrorDetails = "none"      # never show stack traces (family can see the page)
+showErrorLinks = false
+toolbarMode = "viewer"         # hide developer menu items
+
+[runner]
+magicEnabled = false

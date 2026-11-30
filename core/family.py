@@ -3,9 +3,9 @@ Stored as JSON in the secrets folder (never committed), so it survives restarts.
 from __future__ import annotations
 
 import json
-import os
 
 import config
+from core.storage import atomic_write, locked
 
 
 def _load() -> dict:
@@ -20,10 +20,7 @@ def _load() -> dict:
 
 
 def _save(data: dict) -> None:
-  tmp = f"{config.FAMILY_FILE}.tmp"
-  with open(tmp, "w") as f:
-    json.dump(data, f, indent=2, ensure_ascii=False)
-  os.replace(tmp, config.FAMILY_FILE)  # atomic: a crash can't leave half a file
+  atomic_write(config.FAMILY_FILE, json.dumps(data, indent=2, ensure_ascii=False))
 
 
 def status(chat_id: int) -> str | None:
@@ -34,14 +31,19 @@ def status(chat_id: int) -> str | None:
 
 def set_status(chat_id: int, new: str | None, name: str = "") -> str:
   """Move a chat to approved/pending/denied (None = forget it). Returns its name."""
-  data, key = _load(), str(chat_id)
-  for s in ("approved", "pending", "denied"):
-    name = data[s].pop(key, None) or name
-  if new:
-    data[new][key] = name
-  _save(data)
+  with locked(config.FAMILY_FILE):
+    data, key = _load(), str(chat_id)
+    for s in ("approved", "pending", "denied"):
+      name = data[s].pop(key, None) or name
+    if new:
+      data[new][key] = name
+    _save(data)
   return name
 
 
 def approved() -> dict[str, str]:
   return _load()["approved"]
+
+
+def pending_count() -> int:
+  return len(_load()["pending"])

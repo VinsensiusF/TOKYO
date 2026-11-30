@@ -34,13 +34,13 @@ class TokyoBrain:
     r.raise_for_status()
     return r.json()["message"]
 
-  def _text_tool_call(self, content: str) -> dict | None:
+  def _text_tool_call(self, content: str, handlers: dict) -> dict | None:
     """Turn 'Web_search({...})' text into a real tool call, if it names a known tool."""
     m = TEXT_CALL.match(content or "")
     if not m:
       return None
     name = m.group(1).lower()
-    if name not in self.handlers:
+    if name not in handlers:
       return None
     try:
       return {"function": {"name": name, "arguments": json.loads(m.group(2))}}
@@ -65,14 +65,17 @@ class TokyoBrain:
     return next((l.strip() for l in lines if l.strip()), text)
 
   def generate_response(self, system_prompt: str, history: list,
-                        user_message: str, use_tools: bool = True) -> str:
+                        user_message: str, use_tools: bool = True,
+                        handlers: dict[str, Callable] | None = None) -> str:
+    """handlers overrides self.handlers for this one call (same tool names)."""
+    handlers = handlers or self.handlers
     messages = [{"role": "system", "content": system_prompt},
                 *history[-6:],  # small model, small memory: last 3 exchanges
                 {"role": "user", "content": user_message}]
     msg = self._chat(messages, use_tools=use_tools)
     calls = msg.get("tool_calls") or []
     if not calls and use_tools:
-      fake = self._text_tool_call(msg.get("content", ""))
+      fake = self._text_tool_call(msg.get("content", ""), handlers)
       if fake:
         calls = [fake]
         msg = {"role": "assistant", "content": "", "tool_calls": calls}
@@ -85,7 +88,7 @@ class TokyoBrain:
       args = fn.get("arguments") or {}
       if isinstance(args, str):
         args = json.loads(args)
-      handler = self.handlers.get(fn["name"].lower())
+      handler = handlers.get(fn["name"].lower())
       try:
         result = handler(**args) if handler else f"Unknown tool {fn['name']}"
       except Exception as e:  # bad args from a small model shouldn't crash us

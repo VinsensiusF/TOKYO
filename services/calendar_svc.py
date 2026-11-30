@@ -12,6 +12,7 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
 import config
+from core.storage import atomic_write, locked
 
 # One token for all Google services. Changing this list requires a new login.
 SCOPES = [
@@ -39,9 +40,11 @@ def get_creds() -> Credentials:
 
   if not creds or not creds.valid:
     if creds and creds.expired and creds.refresh_token:
-      creds.refresh(Request())
-      with open(config.GOOGLE_TOKEN, "w") as f:  # save the refreshed token
-        f.write(creds.to_json())
+      # Web and bot may refresh at the same moment: lock, and write atomically,
+      # so token.json can never end up half-written (= logged out).
+      with locked(config.GOOGLE_TOKEN):
+        creds.refresh(Request())
+        atomic_write(config.GOOGLE_TOKEN, creds.to_json())
     else:
       # No browser inside Docker: fail clearly instead of trying to open one.
       raise RuntimeError(
@@ -72,6 +75,58 @@ def add_deadline(title: str, due_date: str) -> str:
     return f"Failed to add agenda: {e}"
 
 
+def _hhmm(text: str) -> dt.time:
+  try:
+    h, m = text.strip().replace(".", ":").split(":")
+    return dt.time(int(h), int(m))
+  except Exception:
+    raise ValueError(f"time must be HH:MM, got {text!r}") from None
+
+
+def plan_times(start: dt.datetime, end: dt.datetime, all_day: bool,
+               date: str | None = None, new_start: str | None = None,
+               new_end: str | None = None) -> tuple[dt.datetime, dt.datetime, bool]:
+  """New (start, end, all_day) for an edit. Moving only the date or the start
+  keeps the duration; an all-day event given a time becomes a 1-hour event."""
+  day = dt.date.fromisoformat(date) if date else start.date()
+  if all_day and not new_start and not new_end:
+    span = max(end.date() - start.date(), dt.timedelta(days=1))
+    s = dt.datetime.combine(day, dt.time(), MADRID)
+    return s, s + span, True
+  duration = dt.timedelta(hours=1) if all_day else end - start
+  s_time = _hhmm(new_start) if new_start else (dt.time(9) if all_day else start.time())
+  s = dt.datetime.combine(day, s_time, MADRID)
+  e = dt.datetime.combine(day, _hhmm(new_end), MADRID) if new_end else s + duration
+  if e <= s:
+    raise ValueError("the end time must be after the start time")
+  return s, e, False
+
+
+def update_event(calendar_id: str, event_id: str, title: str | None = None,
+                 date: str | None = None, start: str | None = None,
+                 end: str | None = None) -> None:
+  """Rename and/or move one event (one occurrence, if it repeats)."""
+  svc = get_calendar_service()
+  ev = svc.events().get(calendarId=calendar_id, eventId=event_id).execute()
+  if title:
+    ev["summary"] = title
+  if date or start or end:
+    s0, all_day = _parse(ev["start"])
+    e0, _ = _parse(ev["end"])
+    s, e, all_day = plan_times(s0, e0, all_day, date, start, end)
+    if all_day:
+      ev["start"], ev["end"] = {"date": s.date().isoformat()}, {"date": e.date().isoformat()}
+    else:
+      ev["start"] = {"dateTime": s.isoformat(), "timeZone": config.TZ}
+      ev["end"] = {"dateTime": e.isoformat(), "timeZone": config.TZ}
+  svc.events().update(calendarId=calendar_id, eventId=event_id, body=ev).execute()
+
+
+def delete_event(calendar_id: str, event_id: str) -> None:
+  """Deletes one event (one occurrence, if it repeats)."""
+  get_calendar_service().events().delete(calendarId=calendar_id, eventId=event_id).execute()
+
+
 # --- Read ---
 
 def _parse(t: dict) -> tuple[dt.datetime, bool]:
@@ -82,7 +137,7 @@ def _parse(t: dict) -> tuple[dt.datetime, bool]:
   return dt.datetime.fromisoformat(raw.replace("Z", "+00:00")).astimezone(MADRID), False
 
 
-def get_events(days_ahead: int = 7, limit: int = 40) -> list[dict]:
+def get_events(days_ahead: int = 14, limit: int = 80) -> list[dict]:
   """Events from every calendar, from the start of today, sorted, in Madrid time."""
   service = get_calendar_service()
   start_of_today = dt.datetime.now(MADRID).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -104,6 +159,10 @@ def get_events(days_ahead: int = 7, limit: int = 40) -> list[dict]:
       start, all_day = _parse(it["start"])
       end, _ = _parse(it["end"])
       events.append({
+          "id": it["id"],
+          "calendar_id": cal["id"],
+          # Subscribed calendars (e.g. campus timetables) are read-only.
+          "writable": cal.get("accessRole") in ("owner", "writer"),
           "summary": title,
           "start": start,
           "end": end,
@@ -117,9 +176,21 @@ def get_events(days_ahead: int = 7, limit: int = 40) -> list[dict]:
 
 # --- Format ---
 
-def format_agenda(events: list[dict] | None, days: list[dt.date], lang: str) -> str:
+def on_day(e: dict, day: dt.date) -> bool:
+  """Multi-day events (exam week, a trip) show on every day they cover,
+  including ones that started before today. All-day ends are exclusive."""
+  start = e["start"].date()
+  if e["all_day"]:
+    return start <= day < max(e["end"].date(), start + dt.timedelta(days=1))
+  last = (e["end"] - dt.timedelta(microseconds=1)).date() if e["end"] > e["start"] else start
+  return start <= day <= last
+
+
+def format_agenda(events: list[dict] | None, days: list[dt.date], lang: str,
+                  refs: bool = False) -> str:
   """Only the requested days, with headers already in the reply language,
-  so the model copies instead of translating (where it mislabeled days)."""
+  so the model copies instead of translating (where it mislabeled days).
+  refs=True numbers each event [#n] so the model can name one to edit/delete."""
   if events is None:
     return ("CALENDAR NOT CONNECTED. If asked about schedule, say the calendar "
             "connection failed. Never claim the user has no events.")
@@ -130,14 +201,16 @@ def format_agenda(events: list[dict] | None, days: list[dt.date], lang: str) -> 
   for day in days:
     tag = f" ({tags[day]})" if day in tags else ""
     lines.append(f"{DAY_NAMES[lang][day.weekday()]} {day:%d/%m}{tag}:")
-    todays = [e for e in events if e["start"].date() == day]
+    todays = [(n, e) for n, e in enumerate(events, 1) if on_day(e, day)]
     if not todays:
       lines.append(f"  - {NO_EVENTS[lang]}")
-    for e in todays:
+    for n, e in todays:
       when = "all day" if e["all_day"] else f"{e['start']:%H:%M}-{e['end']:%H:%M}"
       # Campus titles often already contain the room: don't repeat it.
       where = f" @ {e['location']}" if e["location"] and e["location"] not in e["summary"] else ""
-      lines.append(f"  - {when} {e['summary']}{where}")
+      ref = f"[#{n}] " if refs else ""
+      locked = " (read-only)" if refs and not e.get("writable") else ""
+      lines.append(f"  - {ref}{when} {e['summary']}{where}{locked}")
   return "\n".join(lines)
 
 

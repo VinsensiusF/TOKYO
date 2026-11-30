@@ -12,6 +12,12 @@ import config
 from core.lang import LANGS
 
 MAX_SPOKEN_CHARS = 1200  # long replies take long to synthesize on CPU
+MAX_AUDIO_BYTES = 5_000_000  # ~5 min of Telegram voice; bigger is refused
+MAX_AUDIO_SECONDS = 120      # transcribe at most the first 2 minutes
+# Words TOKYO hears a lot. Measured: without these Whisper heard "jadwalku" as
+# "jatuh aku", "qué tengo" as "qué temo" and "emailku dong" as "email kudung".
+HOTWORDS = ("jadwal jadwalku kelas kuliah besok lusa agenda acara emailku hapus "
+            "pindahkan horario clase mañana tengo schedule calendar")
 
 
 @lru_cache(maxsize=1)
@@ -30,10 +36,18 @@ def _piper(voice_name: str):
 
 def transcribe(audio: bytes) -> tuple[str, str | None]:
   """Any format (Telegram ogg, browser wav). Returns (text, detected_lang)."""
+  if not audio or len(audio) > MAX_AUDIO_BYTES:
+    return "", None
   segments, info = _whisper().transcribe(
-      io.BytesIO(audio), beam_size=1, vad_filter=True
+      io.BytesIO(audio), beam_size=1, vad_filter=True, hotwords=HOTWORDS
   )
-  text = " ".join(s.text.strip() for s in segments).strip()
+  # segments is lazy: stop after MAX_AUDIO_SECONDS instead of decoding it all
+  parts = []
+  for s in segments:
+    if s.start > MAX_AUDIO_SECONDS:
+      break
+    parts.append(s.text.strip())
+  text = " ".join(parts).strip()
   return text, info.language
 
 

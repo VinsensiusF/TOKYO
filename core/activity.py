@@ -5,12 +5,11 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import threading
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import config
+from core.storage import atomic_write, locked
 
 KEEP = 500  # newest entries kept; the file is trimmed once it doubles
 
@@ -25,7 +24,6 @@ EVENTS = {  # event -> (icon, wording)
     "owner_login": ("👤", "logged in as owner"),
     "login_failed": ("⚠️", "used a wrong password"),
 }
-_lock = threading.Lock()
 
 
 def log(event: str, who: str, via: str, text: str = "") -> None:
@@ -35,7 +33,7 @@ def log(event: str, who: str, via: str, text: str = "") -> None:
   if text:
     entry["text"] = " ".join(text.split())[:200]
   try:
-    with _lock:
+    with locked(config.ACTIVITY_FILE):  # web + bot write the same file
       with open(config.ACTIVITY_FILE, "a") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
       _trim()
@@ -48,10 +46,7 @@ def _trim() -> None:
     lines = f.readlines()
   if len(lines) <= 2 * KEEP:
     return
-  tmp = f"{config.ACTIVITY_FILE}.tmp"
-  with open(tmp, "w") as f:
-    f.writelines(lines[-KEEP:])
-  os.replace(tmp, config.ACTIVITY_FILE)
+  atomic_write(config.ACTIVITY_FILE, "".join(lines[-KEEP:]))
 
 
 def recent(n: int = 15) -> list[dict]:

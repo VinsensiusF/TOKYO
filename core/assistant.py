@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import config
-from core import context
+from core import context, edits
 from core.brain import TokyoBrain
 from core.dates import days_asked, is_schedule_question
 from core.intents import (is_email_question, strip_intent, wants_calendar_change,
@@ -16,6 +16,8 @@ from core.voice import speak_wav, transcribe
 from services.calendar_svc import add_deadline, format_agenda
 from services.gmail_svc import format_emails, get_recent_emails
 from services.search_svc import web_search
+
+MAX_INPUT = 1000  # characters; longer messages are cut (huge prompts stall the CPU)
 
 NOT_HEARD = {
     "id": "Maaf, suaramu nggak kedengeran. Coba lagi?",
@@ -43,6 +45,26 @@ TOOLS = [
             "due_date": {"type": "string", "description": "YYYY-MM-DD"}},
             "required": ["title", "due_date"]}}},
     {"type": "function", "function": {
+        "name": "delete_event",
+        "description": ("Prepare deleting ONE existing event. The user must confirm "
+                        "with a button before anything is deleted."),
+        "parameters": {"type": "object", "properties": {
+            "event": {"type": "integer", "description": "n from [#n] in CALENDAR"}},
+            "required": ["event"]}}},
+    {"type": "function", "function": {
+        "name": "edit_event",
+        "description": ("Prepare changing ONE existing event: rename it or move it to "
+                        "another date/time. Fill only what changes. The user must "
+                        "confirm with a button before anything changes."),
+        "parameters": {"type": "object", "properties": {
+            "event": {"type": "integer", "description": "n from [#n] in CALENDAR"},
+            "new_title": {"type": "string",
+                          "description": "ONLY if the user asks to rename; else leave out"},
+            "new_date": {"type": "string", "description": "YYYY-MM-DD"},
+            "new_start": {"type": "string", "description": "HH:MM, 24h"},
+            "new_end": {"type": "string", "description": "HH:MM, 24h"}},
+            "required": ["event"]}}},
+    {"type": "function", "function": {
         "name": "web_search",
         "description": "Search the internet for facts you don't know: places, opening hours, news, prices.",
         "parameters": {"type": "object", "properties": {
@@ -69,13 +91,45 @@ class Reply:
   lang: str
   heard: str | None = None  # transcript, for voice input
   blocked: bool = False     # family asked for email or a calendar change
+  actions: list = field(default_factory=list)  # owner: edits waiting for ✅
 
 
-def _llm(text: str, history: list, lang: str, owner: bool,
-         extra: str = "", tools: bool = True) -> str:
-  prompt = context.build_system_prompt(lang, text, extra, owner)
-  b = brain if owner else guest_brain
-  return b.generate_response(prompt, history, text, use_tools=tools)
+def _owner_handlers(lang: str, actions: list) -> dict:
+  """Edit/delete tools only *propose*; proposals go to `actions` for the ✅ button."""
+  def offer(result) -> str:
+    action, error = result
+    if error:
+      return error
+    actions.append(action)
+    return (f"PREPARED, NOT DONE YET:\n{action['label']}\n"
+            "Briefly tell the user what will change and to tap the confirm button below.")
+
+  def delete_event(event, **_):
+    return offer(edits.propose_delete(context.events(), event, lang))
+
+  def edit_event(event, new_title=None, new_date=None, new_start=None, new_end=None, **_):
+    # Small models often "rename" while moving by copying a shortened title:
+    # ignore a new title that is just (part of) the old one.
+    events = context.events() or []
+    try:
+      old = events[int(str(event).lstrip("#")) - 1]["summary"].casefold()
+    except (ValueError, IndexError):
+      old = ""
+    if new_title and old and new_title.strip().casefold() in old:
+      new_title = None
+    return offer(edits.propose_edit(context.events(), event, lang,
+                                    new_title, new_date, new_start, new_end))
+
+  return {**brain.handlers, "delete_event": delete_event, "edit_event": edit_event}
+
+
+def _llm(text: str, history: list, lang: str, owner: bool, extra: str = "",
+         tools: bool = True, refs: bool = False, actions: list | None = None) -> str:
+  prompt = context.build_system_prompt(lang, text, extra, owner, refs)
+  if not owner:
+    return guest_brain.generate_response(prompt, history, text, use_tools=tools)
+  handlers = _owner_handlers(lang, actions if actions is not None else [])
+  return brain.generate_response(prompt, history, text, use_tools=tools, handlers=handlers)
 
 
 def _search(text: str, history: list) -> tuple[str, str]:
@@ -94,7 +148,7 @@ def _locked(text: str, owner: bool) -> bool:
   return not owner and (is_email_question(text) or wants_calendar_change(text))
 
 
-def _answer(text: str, history: list, lang: str, owner: bool) -> str:
+def _answer(text: str, history: list, lang: str, owner: bool, actions: list) -> str:
   """Code routes by intent; the LLM only writes the final answer.
   Order matters: explicit 'search' beats 'jadwal' ("cari jadwal misa...").
   Guests are stopped in code, before the LLM, so no prompt can talk past it."""
@@ -110,6 +164,9 @@ def _answer(text: str, history: list, lang: str, owner: bool) -> str:
     return _llm(text, history, lang, owner, f"\nEMAILS (last 2 days):\n{emails}\n",
                 tools=False)
 
+  if owner and wants_calendar_change(text):  # add / edit / delete: tools + [#n] refs
+    return _llm(text, history, lang, owner, refs=True, actions=actions)
+
   if wants_search(text):
     query, results = _search(text, history)
     return _llm(text, history, lang, owner,
@@ -121,21 +178,27 @@ def _answer(text: str, history: list, lang: str, owner: bool) -> str:
              else GUEST_SCHEDULE_INTRO[lang].format(config.OWNER_NAME))
     return f"{intro}\n{format_agenda(events, days_asked(text), lang)}"
 
-  return _llm(text, history, lang, owner)
+  return _llm(text, history, lang, owner, actions=actions)
 
 
 def ask_text(text: str, history: list, last_lang: str, owner: bool = False) -> Reply:
+  text = text.strip()[:MAX_INPUT]
   lang = detect_text(text, last_lang)
-  return Reply(_answer(text, history, lang, owner), lang, blocked=_locked(text, owner))
+  actions: list = []
+  answer = _answer(text, history, lang, owner, actions)
+  return Reply(answer, lang, blocked=_locked(text, owner), actions=actions)
 
 
 def ask_voice(audio: bytes, history: list, last_lang: str, owner: bool = False) -> Reply:
   heard, whisper_lang = transcribe(audio)
+  heard = heard[:MAX_INPUT]
   if not heard:
-    return Reply(NOT_HEARD[last_lang], last_lang, "")
+    return Reply(NOT_HEARD.get(last_lang, NOT_HEARD["en"]), last_lang, "")
   # Whisper hears the accent, so trust it first; fall back to text detection.
   lang = normalize(whisper_lang, detect_text(heard, last_lang))
-  return Reply(_answer(heard, history, lang, owner), lang, heard, _locked(heard, owner))
+  actions: list = []
+  answer = _answer(heard, history, lang, owner, actions)
+  return Reply(answer, lang, heard, _locked(heard, owner), actions)
 
 
 def speak(reply: Reply) -> bytes:

@@ -38,7 +38,9 @@ def strip_intent(text: str) -> str:
 # Requests to change the calendar (owner-only). Whole words only, so
 # "dibatalkan"/"cancelled" (asking about a cancelled class) don't count.
 CHANGE = ("tambah", "tambahkan", "simpan", "catat", "ubah", "ganti", "hapus",
-          "pindah", "pindahkan", "batalkan", "jadwalkan",
+          "pindah", "pindahkan", "batalkan", "jadwalkan", "buatkan", "bikin",
+          "bikinin", "bikinkan", "acara baru", "create", "new event", "rename",
+          "crea", "crear", "nuevo evento", "evento nuevo", "renombra",
           "add", "save", "change", "edit", "delete", "remove", "cancel", "move",
           "reschedule", "schedule a",
           "agrega", "anade", "guarda", "apunta", "cambia", "modifica", "borra",

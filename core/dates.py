@@ -26,6 +26,8 @@ RELATIVE = [
     (("besok", "tomorrow", "manana"), 1),
 ]
 WEEK = ("minggu ini", "pekan ini", "seminggu", "this week", "esta semana")
+NEXT_WEEK = ("minggu depan", "pekan depan", "next week", "semana que viene",
+             "proxima semana", "semana proxima")
 
 
 def _norm(text: str) -> str:
@@ -42,6 +44,9 @@ def days_asked(text: str, span: int = 7) -> list[dt.date]:
   t = _norm(text)
   today = dt.datetime.now(ZoneInfo(config.TZ)).date()
   week = [today + dt.timedelta(days=i) for i in range(span)]
+  if any(_find(t, p) for p in NEXT_WEEK):  # Monday..Sunday of next week
+    monday = today + dt.timedelta(days=7 - today.weekday())
+    return [monday + dt.timedelta(days=i) for i in range(7)]
   if any(_find(t, p) for p in WEEK):
     return week
 
@@ -70,4 +75,5 @@ def is_schedule_question(text: str) -> bool:
   t = _norm(text)
   if any(_find(t, p) for p in ADD):
     return False
-  return any(_find(t, p) for p in SCHEDULE)
+  # Indonesian possessive endings: "jadwalku", "kelasnya", "kuliahmu".
+  return any(re.search(rf"\b{re.escape(p)}(ku|mu|nya)?\b", t) for p in SCHEDULE)

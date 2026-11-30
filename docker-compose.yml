@@ -11,7 +11,7 @@ services:
   web:
     build: .
     image: tokyo:latest
-    command: streamlit run main.py --server.port 8501 --server.address 0.0.0.0 --server.headless true
+    command: streamlit run main.py   # settings in .streamlit/config.toml
     env_file: .env
     environment: &env
       - OLLAMA_URL=http://ollama:11434
@@ -21,10 +21,16 @@ services:
       - ACTIVITY_FILE=/secrets/activity.jsonl
     volumes: &vols
       - ./secrets:/secrets
-      - hf:/root/.cache/huggingface   # whisper model downloads once
+      - hf-cache:/home/app/.cache/huggingface   # whisper model downloads once
     ports: ["127.0.0.1:8501:8501"]   # localhost only; public traffic goes via Caddy
     depends_on: [ollama]
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
 
   bot:
     image: tokyo:latest              # same image, different entrypoint
@@ -40,7 +46,8 @@ services:
     profiles: [prod]                  # skipped on your laptop; VPS: --profile prod
     ports: ["80:80", "443:443"]
     volumes: [./Caddyfile:/etc/caddy/Caddyfile, caddy:/data]
-    depends_on: [web]
+    depends_on:
+      web: { condition: service_healthy }
     restart: unless-stopped
 
-volumes: { ollama: {}, hf: {}, caddy: {} }
+volumes: { ollama: {}, hf-cache: {}, caddy: {} }

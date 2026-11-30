@@ -1,5 +1,14 @@
 # Replace with your domain; Caddy gets the HTTPS certificate automatically.
 # HTTPS is required: browsers only allow the microphone on secure pages.
 tokyo.yourdomain.com {
+    encode gzip
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+        Permissions-Policy "camera=(), geolocation=(), microphone=(self)"
+        -Server
+    }
     reverse_proxy web:8501
 }

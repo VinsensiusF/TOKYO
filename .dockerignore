@@ -8,3 +8,10 @@ __pycache__/
 *.mp3
 family.json
 activity.jsonl
+*.lock
+*.tmp
+.git
+.github
+.DS_Store
+.vscode
+.pytest_cache
