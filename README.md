@@ -411,6 +411,7 @@ tokyo-assistant/
 ├── config.py               # All settings, read from .env
 ├── core/
 │   ├── assistant.py        # Shared core: routing, tools, replies, family/owner lock
+│   ├── perf.py             # Timing of every answer + summaries (/perf, python -m core.perf)
 │   ├── auth.py             # Web passwords (owner / family) + wrong-try lockout
 │   ├── family.py           # Telegram family list (approved / pending / denied)
 │   ├── edits.py            # Edit/delete events: AI proposes, owner confirms with ✅
@@ -530,6 +531,24 @@ scripts/test.sh -k bot     # just the Telegram tests (any pytest option works)
 The offline tests run inside the same Docker image as production and can never touch your Google account (they fail loudly if they try). They cover language/date understanding, the family/owner lock (including prompt-injection attempts), passwords and rate limits, the Telegram bot (strangers, approval, groups, buttons, spam), the web app (login, family vs owner, errors, confirm buttons), calendar edits, and files written by the web app and bot at the same time. They also run on GitHub for every push (`.github/workflows/tests.yml`).
 
 The end-to-end tests create one `🧪 TOKYO e2e` event a few days ahead, have the AI move and delete it, check the result directly with Google, and always remove it again. Gmail is only read.
+</details>
+
+<details>
+<summary><b>⏱️ Performance: tracking and benchmarks</b></summary>
+
+Every answer records how long each stage took (calendar, email, web search, AI, speech) plus the AI's own speed. Only timings are stored, never what was asked.
+
+- **Live:** owner sidebar → **⏱️ Performance**, or `/perf` on Telegram, or `docker compose exec web python -m core.perf`
+- **Benchmark** (real services, read-only: nothing in your calendar changes):
+
+```bash
+scripts/benchmark.sh                          # every scenario, 3 runs
+scripts/benchmark.sh --threads 8              # try another AI thread count
+scripts/benchmark.sh --model qwen2.5:7b       # compare models (pull it first)
+scripts/benchmark.sh --cold                   # include loading the AI from scratch
+```
+
+Results are saved in `benchmarks/` (system info, summary, every timing). Measured on an M4 Pro, 3B model: schedule answers 0 s, AI answers about 6.5 s, of which about 87% is the AI and about 63% of that is reading its instructions. Setting `OLLAMA_NUM_THREAD=8` in `.env` roughly halved AI time (3.3 s); our guess is that using all 14 cores drags in the slower efficiency cores.
 </details>
 
 <details>

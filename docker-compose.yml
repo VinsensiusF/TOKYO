@@ -19,6 +19,7 @@ services:
       - GOOGLE_CREDENTIALS=/secrets/credentials.json
       - FAMILY_FILE=/secrets/family.json
       - ACTIVITY_FILE=/secrets/activity.jsonl
+      - PERF_FILE=/secrets/perf.jsonl
     volumes: &vols
       - ./secrets:/secrets
       - hf-cache:/home/app/.cache/huggingface   # whisper model downloads once

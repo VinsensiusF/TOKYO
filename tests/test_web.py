@@ -189,3 +189,8 @@ def test_language_from_link_and_bad_values():
   at = AppTest.from_file("../main.py", default_timeout=60)
   at.query_params["lang"] = "<script>"
   assert at.run().session_state["lang"] == "en"
+
+
+def test_performance_panel_is_owner_only():
+  assert en("performance") not in labels(open_app(FAMILY_PW))
+  assert en("performance") in labels(open_app(OWNER_PW))

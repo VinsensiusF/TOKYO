@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Callable
 
 import requests
 
 import config
+from core import perf
 
 # Small models sometimes write a tool call as text: Web_search({"query": "..."})
 TEXT_CALL = re.compile(r"^\s*(\w+)\s*\(\s*(\{.*\})\s*\)\s*$", re.S)
@@ -28,11 +30,17 @@ class TokyoBrain:
         "keep_alive": "24h",  # keep the model in RAM, avoid slow reloads
         "options": {"temperature": 0.4, "num_ctx": 4096, **options},
     }
+    if config.OLLAMA_NUM_THREAD:
+      payload["options"]["num_thread"] = config.OLLAMA_NUM_THREAD
     if use_tools and self.tools:
       payload["tools"] = self.tools
-    r = requests.post(f"{config.OLLAMA_URL}/api/chat", json=payload, timeout=300)
-    r.raise_for_status()
-    return r.json()["message"]
+    start = time.perf_counter()
+    with perf.span("ai"):
+      r = requests.post(f"{config.OLLAMA_URL}/api/chat", json=payload, timeout=300)
+      r.raise_for_status()
+      data = r.json()
+    perf.llm(data, (time.perf_counter() - start) * 1000)
+    return data["message"]
 
   def _text_tool_call(self, content: str, handlers: dict) -> dict | None:
     """Turn 'Web_search({...})' text into a real tool call, if it names a known tool."""
@@ -90,7 +98,8 @@ class TokyoBrain:
         args = json.loads(args)
       handler = handlers.get(fn["name"].lower())
       try:
-        result = handler(**args) if handler else f"Unknown tool {fn['name']}"
+        with perf.span(f"tool:{fn['name'].lower()}"):
+          result = handler(**args) if handler else f"Unknown tool {fn['name']}"
       except Exception as e:  # bad args from a small model shouldn't crash us
         result = f"Tool error: {e}"
       messages.append({"role": "tool", "tool_name": fn["name"],

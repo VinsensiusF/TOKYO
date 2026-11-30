@@ -11,3 +11,4 @@ family.json
 activity.jsonl
 *.lock
 *.tmp
+perf.jsonl

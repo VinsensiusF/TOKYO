@@ -17,9 +17,9 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler,
                           ContextTypes, MessageHandler, filters)
 
 import config
-from core import activity, assistant, edits, family, i18n
+from core import activity, assistant, edits, family, i18n, perf
 from core.ratelimit import RateLimiter
-from core.voice import MAX_AUDIO_BYTES, wav_to_ogg
+from core.voice import MAX_AUDIO_BYTES
 
 logging.basicConfig(level=logging.INFO)
 # httpx logs every request URL at INFO, and Telegram URLs contain the bot token.
@@ -192,7 +192,7 @@ async def on_event_confirm(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 async def _send_voice(update: Update, reply: assistant.Reply) -> None:
   await update.effective_chat.send_action(ChatAction.RECORD_VOICE)
-  ogg = await asyncio.to_thread(lambda: wav_to_ogg(assistant.speak(reply)))
+  ogg = await asyncio.to_thread(assistant.speak, reply, "ogg")
   await update.effective_message.reply_voice(voice=ogg)
 
 
@@ -346,6 +346,14 @@ async def cmd_activity(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
   await _reply(update, text)
 
 
+@owner_only
+async def cmd_perf(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+  """/perf = how fast TOKYO has been (last 500 answers): typical vs slow times,
+  which stage takes the time, and the AI's speed."""
+  summary = perf.format_summary(perf.recent(500))
+  await _reply(update, f"⏱️ Performance\n\n{summary}")
+
+
 async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE):
   log.exception("Handler error", exc_info=ctx.error)
   if isinstance(update, Update) and update.effective_message and _role(update):
@@ -364,6 +372,7 @@ def build_app(token: str) -> Application:
   app.add_handler(CommandHandler("remove", cmd_remove))
   app.add_handler(CommandHandler("activity", cmd_activity))
   app.add_handler(CommandHandler("language", cmd_language))
+  app.add_handler(CommandHandler("perf", cmd_perf))
   app.add_handler(CallbackQueryHandler(on_language, pattern=r"^lang:"))
   app.add_handler(MessageHandler(filters.Regex(r"^/remove_-?\d+"), cmd_remove))
   app.add_handler(CallbackQueryHandler(on_decision, pattern=r"^fam:"))

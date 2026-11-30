@@ -32,6 +32,7 @@ def _forbidden(what: str):
 def isolated(tmp_path, monkeypatch, request):
   monkeypatch.setattr(config, "FAMILY_FILE", str(tmp_path / "family.json"))
   monkeypatch.setattr(config, "ACTIVITY_FILE", str(tmp_path / "activity.jsonl"))
+  monkeypatch.setattr(config, "PERF_FILE", str(tmp_path / "perf.jsonl"))
   monkeypatch.setattr(config, "WEB_PASSWORD", OWNER_PW)
   monkeypatch.setattr(config, "FAMILY_PASSWORD", FAMILY_PW)
   monkeypatch.setattr(config, "ALLOWED_CHAT_IDS", {OWNER_ID})

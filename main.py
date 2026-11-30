@@ -5,7 +5,7 @@ import streamlit as st
 from streamlit_folium import st_folium
 
 import config
-from core import activity, assistant, context, edits, i18n
+from core import activity, assistant, context, edits, i18n, perf
 from core.auth import check_password
 from core.ratelimit import RateLimiter
 from services.calendar_svc import add_deadline, get_deadlines_list
@@ -90,6 +90,8 @@ with st.sidebar:
   if ss.owner:
     with st.expander(tr("activity")):
       st.text(activity.format_recent(20))
+    with st.expander(tr("performance")):
+      st.code(perf.format_summary(perf.recent(500)), language=None)
     with st.expander(tr("add_event")):
       title = st.text_input(tr("title"))
       date = st.date_input(tr("date"))

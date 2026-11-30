@@ -6,13 +6,13 @@ import time
 from dataclasses import dataclass, field
 
 import config
-from core import context, edits
+from core import context, edits, perf
 from core.brain import TokyoBrain
 from core.dates import days_asked, is_schedule_question
 from core.intents import (is_email_question, strip_intent, wants_calendar_change,
                           wants_search)
 from core.i18n import valid
-from core.voice import speak_wav, transcribe
+from core.voice import speak_wav, transcribe, wav_to_ogg
 from services.calendar_svc import add_deadline, format_agenda
 from services.gmail_svc import format_emails, get_recent_emails
 from services.search_svc import web_search
@@ -135,11 +135,13 @@ def _llm(text: str, history: list, lang: str, owner: bool, extra: str = "",
 def _search(text: str, history: list) -> tuple[str, str]:
   """LLM writes the query; if that finds nothing, retry with a code-cleaned query."""
   query = brain.rewrite_query(history, text)
-  results = web_search(query)
+  with perf.span("web_search"):
+    results = web_search(query)
   if results.startswith(("Search failed", "No results")):
     time.sleep(1)  # DDG dislikes rapid repeats
     query = strip_intent(text)
-    results = web_search(query)
+    with perf.span("web_search"):
+      results = web_search(query)
   logging.info("Web search: %s", query)
   return query, results
 
@@ -153,11 +155,14 @@ def _answer(text: str, history: list, lang: str, owner: bool, actions: list) -> 
   Order matters: explicit 'search' beats 'jadwal' ("cari jadwal misa...").
   Guests are stopped in code, before the LLM, so no prompt can talk past it."""
   if _locked(text, owner):
+    perf.route("blocked")
     return LOCKED[lang].format(config.OWNER_NAME)
 
   if is_email_question(text):
+    perf.route("email")
     try:
-      emails = format_emails(get_recent_emails())
+      with perf.span("gmail"):
+        emails = format_emails(get_recent_emails())
     except Exception as e:  # no Gmail permission yet, token expired...
       logging.warning("Gmail unavailable: %s", e)
       emails = "GMAIL NOT CONNECTED. Tell the user the Gmail connection failed."
@@ -165,19 +170,23 @@ def _answer(text: str, history: list, lang: str, owner: bool, actions: list) -> 
                 tools=False)
 
   if owner and wants_calendar_change(text):  # add / edit / delete: tools + [#n] refs
+    perf.route("edit")
     return _llm(text, history, lang, owner, refs=True, actions=actions)
 
   if wants_search(text):
+    perf.route("search")
     query, results = _search(text, history)
     return _llm(text, history, lang, owner,
                 f"\nWEB RESULTS for '{query}':\n{results}\n", tools=False)
 
   events = context.events()
   if events is not None and is_schedule_question(text):
+    perf.route("schedule")
     intro = (SCHEDULE_INTRO[lang] if owner
              else GUEST_SCHEDULE_INTRO[lang].format(config.OWNER_NAME))
     return f"{intro}\n{format_agenda(events, days_asked(text), lang)}"
 
+  perf.route("ai")
   return _llm(text, history, lang, owner, actions=actions)
 
 
@@ -187,20 +196,27 @@ def ask_text(text: str, history: list, lang: str, owner: bool = False) -> Reply:
   text = text.strip()[:MAX_INPUT]
   lang = valid(lang, config.DEFAULT_LANG)
   actions: list = []
-  answer = _answer(text, history, lang, owner, actions)
+  with perf.request("text", lang=lang, owner=owner):
+    answer = _answer(text, history, lang, owner, actions)
   return Reply(answer, lang, blocked=_locked(text, owner), actions=actions)
 
 
 def ask_voice(audio: bytes, history: list, lang: str, owner: bool = False) -> Reply:
   lang = valid(lang, config.DEFAULT_LANG)
-  heard, _spoken = transcribe(audio)  # Whisper still hears any of the languages
-  heard = heard[:MAX_INPUT]
-  if not heard:
-    return Reply(NOT_HEARD[lang], lang, "")
   actions: list = []
-  answer = _answer(heard, history, lang, owner, actions)
+  with perf.request("voice", lang=lang, owner=owner):
+    heard, _spoken = transcribe(audio)  # Whisper still hears any of the languages
+    heard = heard[:MAX_INPUT]
+    if not heard:
+      perf.route("not_heard")
+      return Reply(NOT_HEARD[lang], lang, "")
+    answer = _answer(heard, history, lang, owner, actions)
   return Reply(answer, lang, heard, _locked(heard, owner), actions)
 
 
-def speak(reply: Reply) -> bytes:
-  return speak_wav(reply.text, reply.lang)
+def speak(reply: Reply, fmt: str = "wav") -> bytes:
+  """Spoken reply: "wav" for the browser, "ogg" for Telegram voice notes."""
+  with perf.request("speak", lang=reply.lang):
+    perf.route(fmt)
+    wav = speak_wav(reply.text, reply.lang)
+    return wav_to_ogg(wav) if fmt == "ogg" else wav

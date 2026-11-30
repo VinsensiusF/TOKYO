@@ -7,6 +7,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import config
+from core import perf
 from core.dates import days_asked
 from core.lang import name
 from services.calendar_svc import format_agenda, get_events
@@ -30,7 +31,8 @@ def invalidate(key: str) -> None:
 
 def _safe_events():
   try:
-    return get_events()
+    with perf.span("calendar"):
+      return get_events()
   except Exception as e:  # expired token etc.: answer anyway, just without agenda
     logging.warning("Calendar unavailable: %s", e)
     return None
@@ -40,8 +42,13 @@ def events():
   return cached("agenda", _safe_events)
 
 
+def _weather():
+  with perf.span("weather"):
+    return get_madrid_weather()
+
+
 def weather():
-  return cached("weather", get_madrid_weather)
+  return cached("weather", _weather)
 
 
 def build_system_prompt(lang: str, user_text: str, extra: str = "", owner: bool = True,

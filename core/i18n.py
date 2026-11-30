@@ -39,6 +39,7 @@ TEXT: dict[str, dict[str, str]] = {
                     "es": "No hay eventos próximos."},
     "activity": {"en": "👀 Family activity", "id": "👀 Aktivitas keluarga",
                  "es": "👀 Actividad familiar"},
+    "performance": {"en": "⏱️ Performance", "id": "⏱️ Performa", "es": "⏱️ Rendimiento"},
     "add_event": {"en": "➕ Add event", "id": "➕ Tambah agenda", "es": "➕ Añadir evento"},
     "title": {"en": "Title", "id": "Judul", "es": "Título"},
     "date": {"en": "Date", "id": "Tanggal", "es": "Fecha"},
